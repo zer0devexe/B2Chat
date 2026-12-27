@@ -1,10 +1,12 @@
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { fileURLToPath } from 'url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
+import { trackCodexImages } from './codexImages.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,6 +29,16 @@ const THREAD_BUSY_MESSAGE = 'Codex aún está cerrando esta conversación o la t
 const THREAD_RETRY_DELAYS = [250, 500, 1000, 2000, 4000, 8000];
 // El hueco de usuario se libera al cancelar, pero Codex conserva la escritura hasta cerrar.
 const threadWriters = new Set();
+
+// ¿El administrador ha configurado sus propias carpetas con escritura en config.toml?
+function hasOwnWritableRoots() {
+  try {
+    const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml');
+    return /^\s*(?:sandbox_workspace_write\.)?writable_roots\s*=/m.test(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
@@ -71,7 +83,12 @@ export function executeCodexTask({
     '-s', sandbox,
     '-c', 'approval_policy="never"'
   ];
-  if (sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true');
+  if (sandbox === 'workspace-write') {
+    args.push('-c', 'sandbox_workspace_write.network_access=true');
+    // Codex recuerda en la conversación las carpetas de --add-dir. Las de adjuntos se borran al acabar y, al
+    // retomarla, el sandbox no arrancaba (bwrap: Can't bind mount): se vacía la lista guardada.
+    if (!hasOwnWritableRoots()) args.push('-c', 'sandbox_workspace_write.writable_roots=[]');
+  }
   const env = { ...process.env };
   if (permissionBridge?.secrets) {
     env.BLUECHAT_PERMISSION_URL = permissionBridge.url;
@@ -85,7 +102,7 @@ export function executeCodexTask({
   }
   if (model) args.push('-m', model);
   if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
-  if (temp) args.push('--add-dir', temp.dir);
+  // Los adjuntos no necesitan --add-dir: el sandbox ya deja leerlos en la carpeta temporal
   // El prompt va por stdin ('-'): sin límites de longitud ni problemas de comillas
   const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const task = {
@@ -213,10 +230,11 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   let usage = null;
   const textSent = new Map(); // id del mensaje -> texto ya enviado (por si llega en varias actualizaciones)
   const toolsSent = new Set();
+  const generated = trackCodexImages(resumeId, targetDir);
 
   const sendText = (item) => {
     const prev = textSent.get(item.id) ?? null;
-    const full = String(item.text || '');
+    const full = generated.rewrite(capturedSessionId, String(item.text || ''));
     if (prev === null && accumulatedText) {
       accumulatedText += '\n\n';
       onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
@@ -315,6 +333,10 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   return new Promise(resolve => {
     child.on('close', code => {
       task.child = null;
+      if (activeProcesses.get(owner) === task) {
+        const markdown = generated.pending(capturedSessionId, accumulatedText);
+        if (markdown) sendText({ id: 'generated-images', text: markdown });
+      }
       const details = { exitCode: code, sessionId: capturedSessionId, didWork };
       if (code === 0 && !failure) {
         resolve({ ...details, success: true, result: usage ? { usage } : null });
