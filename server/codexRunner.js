@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { retryWhileTemporary } from './authWait.js';
 import { codexReconnectRequired, ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
-import { trackCodexImages } from './codexImages.js';
+import { withPython } from './pythonShim.js';
+import { trackCodexImages } from './generatedImages.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -94,7 +95,7 @@ export function executeCodexTask({
     // retomarla, el sandbox no arrancaba (bwrap: Can't bind mount): se vacía la lista guardada.
     if (!hasOwnWritableRoots()) args.push('-c', 'sandbox_workspace_write.writable_roots=[]');
   }
-  const env = { ...process.env };
+  const env = withPython({ ...process.env });
   if (permissionBridge?.secrets) {
     env.BLUECHAT_PERMISSION_URL = permissionBridge.url;
     env.BLUECHAT_PERMISSION_SECRET = permissionBridge.secret;

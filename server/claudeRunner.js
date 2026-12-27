@@ -5,6 +5,7 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import { DATA_DIR } from './paths.js';
 import { toolBinary } from './toolsManager.js';
+import { withPython } from './pythonShim.js';
 import { needsTextExtraction, extractText } from './attachmentText.js';
 import { sandboxSettings, sandboxEnv } from './sandbox.js';
 import {
@@ -545,7 +546,7 @@ function runClaudeTask(options, retried) {
   // En Linux/macOS el binario se ejecuta directamente (manejado por el shebang de node)
   const isWin = process.platform === 'win32';
   const bin = getClaudeBinary();
-  const childEnv = sandboxDir ? sandboxEnv(cleanEnv, sandboxDir) : cleanEnv;
+  const childEnv = sandboxDir ? withPython(sandboxEnv(cleanEnv, sandboxDir), path.join(sandboxDir, '.tmp', 'bin')) : withPython(cleanEnv);
   const child = isWin
     ? spawn('cmd.exe', ['/c', bin, ...args], {
         cwd: targetDir,

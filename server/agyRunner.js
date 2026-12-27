@@ -1,3 +1,5 @@
+import { trackAgyImages, openLinkStart } from './generatedImages.js';
+import { withPython } from './pythonShim.js';
 import { retryWhileTemporary } from './authWait.js';
 import { spawn } from 'child_process';
 import { createInterface } from 'node:readline';
@@ -163,6 +165,7 @@ export function executeAgyTask({
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
 
   let capturedSessionId = sessionId || null;
+  const generated = trackAgyImages(sessionId, targetDir);
   let canceled = false;
   const pendingHandle = {
     kill() {
@@ -187,9 +190,10 @@ export function executeAgyTask({
 
     const isWin = process.platform === 'win32';
     const bin = binaryFn();
+    const env = withPython(process.env);
     const child = isWin
-      ? spawnFn(bin, args, { cwd: targetDir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
-      : spawnFn(bin, args, { cwd: targetDir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      ? spawnFn(bin, args, { cwd: targetDir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawnFn(bin, args, { cwd: targetDir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     activeProcesses.set(owner, child);
 
     let accumulatedText = '';
@@ -201,6 +205,19 @@ export function executeAgyTask({
     let emittedOutput = false;
     let settled = false;
     const toolsStarted = new Set(); // step_index de las herramientas ya enviadas a la web
+
+    // Texto hacia el chat, con las rutas internas de las imágenes generadas cambiadas por las de su copia
+    let held = '';
+    const sendText = (text, { flush = false } = {}) => {
+      held += text;
+      const cut = flush ? held.length : openLinkStart(held);
+      const ready = generated.rewrite(capturedSessionId, held.slice(0, cut));
+      held = held.slice(cut);
+      if (!ready) return;
+      emittedOutput = true;
+      accumulatedText += ready;
+      onEvent({ type: 'text_delta', text: ready, sessionId: capturedSessionId });
+    };
 
     let buffer = '';
     const processLine = (raw) => {
@@ -222,10 +239,9 @@ export function executeAgyTask({
             onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
           }
           lastWasTool = false;
-          emittedOutput = true;
-          accumulatedText += p.text_delta;
-          onEvent({ type: 'text_delta', text: p.text_delta, sessionId: capturedSessionId });
+          sendText(p.text_delta);
         } else if (p.step_type === 'tool') {
+          sendText('', { flush: true });
           lastWasTool = true;
           emittedOutput = true;
           const id = `agy-${p.step_index}`;
@@ -245,11 +261,7 @@ export function executeAgyTask({
         if (p.duration_seconds) durationMs = Math.round(p.duration_seconds * 1000);
         if (p.status && p.status !== 'SUCCESS') failure = p.error || `Gemini terminó con estado ${p.status}`;
         // Si no llegó nada en streaming, la respuesta completa va en el resultado
-        if (!accumulatedText && p.response) {
-          emittedOutput = true;
-          accumulatedText = p.response;
-          onEvent({ type: 'text_delta', text: p.response, sessionId: capturedSessionId });
-        }
+        sendText(!accumulatedText && !held && p.response ? p.response : '', { flush: true });
         // Sin terminal, lo que necesita aprobación se deniega: se avisa en la respuesta
         const denied = (p.denied_actions || []).map(a => a.display_name || a.action);
         if (denied.length) {
@@ -277,6 +289,11 @@ export function executeAgyTask({
       if (settled) return;
       settled = true;
       if (buffer.trim()) processLine(buffer);
+      sendText('', { flush: true });
+      if (activeProcesses.get(owner) === child) {
+        const images = generated.pending(capturedSessionId, accumulatedText);
+        if (images) sendText(`${accumulatedText ? '\n\n' : ''}${images}`, { flush: true });
+      }
 
       if (code === 0 && !failure) {
         releaseProcess(owner, child);

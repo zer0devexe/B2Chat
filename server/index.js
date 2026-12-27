@@ -988,6 +988,9 @@ const CHAT_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 // Para que el chat muestre la imagen en vez de solo nombrar el archivo
 const CHAT_IMAGE_HINT = 'Cuando crees o generes una imagen (png, jpg, gif, webp o svg), guárdala en la carpeta de trabajo y muéstrala en tu respuesta con la sintaxis Markdown ![descripción](ruta/de/la/imagen.png), usando la ruta del archivo (sin espacios en el nombre). Así el usuario la ve directamente en el chat sin tener que abrir archivos.';
 
+// Un comando con un archivo entero dentro (p. ej. una imagen en base64) no cabe y falla
+const LONG_COMMAND_HINT = 'No metas archivos enteros ni datos largos dentro de un comando de terminal: escribe el contenido o el script en un archivo con la herramienta Write y ejecútalo.';
+
 app.get('/api/files/image', requireAuth, (req, res) => {
   const requested = String(req.query.path || '');
   const type = CHAT_IMAGE_TYPES[path.extname(requested).toLowerCase()];
@@ -1347,7 +1350,12 @@ function startTurn(user, params) {
     chatId: currentSession.id,
     secretRoot: sandboxDir || os.tmpdir(),
     check: (tool, input) => toolPathViolation(user, tool, input, targetWs),
-    auto: (tool, input) => movedTo && ['acceptEdits', 'auto'].includes(mode) && isProjectEdit(tool, input, movedTo) ? { behavior: 'allow' } : null,
+    auto: (tool, input) => {
+      if (!['acceptEdits', 'auto'].includes(mode)) return null;
+      // Usuario aislado: el sandbox ya limita lo que se puede tocar, así que no se le pregunta por cada comando
+      if (sandboxDir) return { behavior: 'allow' };
+      return movedTo && isProjectEdit(tool, input, movedTo) ? { behavior: 'allow' } : null;
+    },
     actions: currentSession.incognito ? null : {
       create_project: (args) => {
         const project = createProject(user, args);
@@ -1550,7 +1558,7 @@ function startTurn(user, params) {
       attachments: attachmentList,
       effort: effort || null,
       outputStyle: outputStyle || null,
-      customInstructions: [CHAT_IMAGE_HINT, provider === 'claude' ? 'Si necesitas una contraseña, token, clave API u otro secreto, llama a request_secret. Usa el archivo temporal devuelto sin mostrar ni leer su contenido en el chat. No solicites secretos por mensaje.' : '', canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
+      customInstructions: [CHAT_IMAGE_HINT, LONG_COMMAND_HINT, provider === 'claude' ? 'Si necesitas una contraseña, token, clave API u otro secreto, llama a request_secret. Usa el archivo temporal devuelto sin mostrar ni leer su contenido en el chat. No solicites secretos por mensaje.' : '', canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
         .filter(Boolean).join('\n\n') || null,
       onEvent: (event) => {
         // Id de la sesión del proveedor, por si el servidor se apaga antes de terminar

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import { executeAgyTask, isAgyAuthError, probeAgyAuth } from '../server/agyRunner.js';
@@ -283,4 +286,44 @@ test('executeAgyTask insiste si la comprobación no contesta y no pide iniciar s
   const { error } = await run([], 0);
   assert.match(error.message, /problema temporal/);
   assert.doesNotMatch(error.message, /--login/);
+});
+
+test('las imágenes que genera Antigravity se copian a la carpeta de trabajo y se ven en el chat', { skip: process.platform === 'win32' }, async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bluechat-agy-'));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    process.env.HOME = previousHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const workspace = path.join(home, 'trabajo');
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain', 'conv-img');
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(brain, { recursive: true });
+  const image = path.join(brain, 'gato_123.jpg');
+  const deltas = [];
+  const result = await new Promise((resolve, reject) => executeAgyTask({
+    prompt: 'dibuja un gato', owner: 'test-agy-img', workspace,
+    onEvent: (e) => { if (e.type === 'text_delta') deltas.push(e.text); },
+    onDone: resolve, onError: (e) => reject(new Error(e.message)),
+    _deps: {
+      getAgyBinary: () => 'agy',
+      spawn: () => {
+        const child = createFakeChild();
+        setImmediate(() => {
+          fs.writeFileSync(image, 'jpg');
+          // El enlace llega partido en varios trozos
+          for (const text of ['Aquí está: [ga', `to](file://${image.slice(0, 20)}`, `${image.slice(20)}) ¿Te gusta?`]) {
+            child.stdout.write(JSON.stringify({ event: 'step_update', conversation_id: 'conv-img', step_update: { step_type: 'agent_response', text_delta: text } }) + '\n');
+          }
+          child.emit('close', 0, null);
+        });
+        return child;
+      }
+    }
+  }));
+  const [copy] = fs.readdirSync(workspace);
+  assert.match(copy, /^imagen-.*\.jpg$/);
+  assert.equal(result.text, `Aquí está: [gato](${copy}) ¿Te gusta?\n\n![Imagen generada](${copy})`);
+  assert.equal(deltas.join(''), result.text);
 });

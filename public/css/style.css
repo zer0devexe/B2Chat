@@ -6235,6 +6235,12 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 }
 .chat-file-dl:hover { color: var(--accent, #1e63f0); }
 .chat-file-dl svg { width: 18px; height: 18px; }
+.chat-file.has-page { flex-wrap: wrap; }
+.chat-file-page {
+  flex: 0 0 100%; height: 220px; padding: 12px 12px 0; overflow: hidden;
+  border: none; border-bottom: 1px solid var(--border); background: var(--bg); cursor: zoom-in;
+}
+.chat-file-page img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center; }
 
 /* Primera página del PDF en Archivos: arriba centrada, como una hoja */
 .library-pdf-thumb {
