@@ -88,6 +88,11 @@ export function probeAgyAuth(binary = getAgyBinary(), { spawnFn = spawn, timeout
 }
 
 // Antigravity solo distingue entre aprobar todo o denegar (sin terminal) lo que pide aprobación
+// Antigravity no aísla la terminal (su --sandbox deja escribir en todo el servidor), así que los usuarios aislados
+// no la tienen. Si el modelo no lo sabe, la intenta usar y la respuesta se queda en «acciones denegadas».
+const NO_TERMINAL_HINT = 'No puedes usar la terminal ni ejecutar programas en esta tarea: no lo intentes. Si la petición lo necesita '
+  + '(por ejemplo, crear un PDF o un documento de Office), dilo en una frase y recomienda elegir un modelo de Claude o ChatGPT, que sí pueden. '
+  + 'Sí puedes generar imágenes y escribir archivos de texto en la carpeta de trabajo.';
 const SKIP_PERMISSION_MODES = new Set(['auto', 'bypassPermissions']);
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -155,12 +160,16 @@ export function executeAgyTask({
     prompt = `${prompt}\n\nArchivos adjuntos por el usuario (léelos): ${temp.files.join(' ')}`;
   }
 
+  if (restricted) prompt = `${NO_TERMINAL_HINT}\n\n${prompt}`;
+
   const args = ['-p', prompt, '--output-format', 'stream-json', '--print-timeout', '60m'];
   if (model) args.push('--model', model.replace(/^agy:/, ''));
   if (permissionMode === 'plan') args.push('--mode', 'plan');
   if (effort && AGY_EFFORTS.has(effort)) args.push('--effort', effort);
   if (sessionId) args.push('--conversation', sessionId);
   if (SKIP_PERMISSION_MODES.has(permissionMode) && !restricted) args.push('--dangerously-skip-permissions');
+  // Usuario aislado: puede escribir en su carpeta (fuera de ella Antigravity lo deniega), pero sin terminal
+  if (restricted && ['auto', 'acceptEdits'].includes(permissionMode)) args.push('--mode', 'accept-edits');
 
   const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
@@ -267,7 +276,10 @@ export function executeAgyTask({
         const denied = (p.denied_actions || []).map(a => a.display_name || a.action);
         if (denied.length) {
           emittedOutput = true;
-          const note = `${accumulatedText ? '\n\n' : ''}_Acciones denegadas (necesitan el modo automático): ${[...new Set(denied)].join(', ')}_`;
+          const reason = restricted
+            ? 'Gemini no ha podido completar una parte porque necesitaba ejecutar programas o salir de tu carpeta. Prueba con un modelo de Claude o ChatGPT.'
+            : `Acciones denegadas (necesitan el modo automático): ${[...new Set(denied)].join(', ')}`;
+          const note = `${accumulatedText ? '\n\n' : ''}_${reason}_`;
           accumulatedText += note;
           onEvent({ type: 'text_delta', text: note, sessionId: capturedSessionId });
         }

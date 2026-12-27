@@ -327,3 +327,36 @@ test('las imágenes que genera Antigravity se copian a la carpeta de trabajo y s
   assert.equal(result.text, `Aquí está: [gato](${copy}) ¿Te gusta?\n\n![Imagen generada](${copy})`);
   assert.equal(deltas.join(''), result.text);
 });
+
+test('un usuario aislado usa Gemini sin terminal y con un aviso que se entiende', async () => {
+  const run = (restricted) => new Promise((resolve) => {
+    let args;
+    executeAgyTask({
+      prompt: 'haz un PDF', owner: 'test-agy-aislado', permissionMode: 'auto', restricted,
+      onEvent: () => {}, onError: resolve, onDone: ({ text }) => resolve({ text, args }),
+      _deps: {
+        getAgyBinary: () => 'agy',
+        spawn: (_bin, list) => {
+          args = list;
+          const child = createFakeChild();
+          setImmediate(() => {
+            child.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', denied_actions: [{ display_name: 'Bash' }] } }) + '\n');
+            child.emit('close', 0, null);
+          });
+          return child;
+        }
+      }
+    });
+  });
+  const isolated = await run(true);
+  assert.ok(!isolated.args.includes('--dangerously-skip-permissions'));
+  assert.equal(isolated.args[isolated.args.indexOf('--mode') + 1], 'accept-edits');
+  assert.match(isolated.args[1], /No puedes usar la terminal[\s\S]*haz un PDF$/);
+  assert.match(isolated.text, /Claude o ChatGPT/);
+  assert.doesNotMatch(isolated.text, /Bash/);
+
+  const admin = await run(false);
+  assert.ok(admin.args.includes('--dangerously-skip-permissions'));
+  assert.equal(admin.args[1], 'haz un PDF');
+  assert.match(admin.text, /Bash/);
+});
