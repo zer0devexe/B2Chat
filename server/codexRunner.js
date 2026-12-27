@@ -9,6 +9,7 @@ import { retryWhileTemporary } from './authWait.js';
 import { codexReconnectRequired, ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
 import { withPython } from './pythonShim.js';
+import { codexJail, jailAvailable, JAIL_MISSING } from './jail.js';
 import { trackCodexImages } from './generatedImages.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,6 +49,7 @@ function hasOwnWritableRoots() {
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
  * @param {boolean} [options.restricted] - Usuario con carpetas limitadas: nunca sale del sandbox del workspace
+ * @param {string} [options.sandboxDir] - Carpeta de un usuario aislado: Codex se ejecuta en una jaula que solo ve esa carpeta
  * @param {number} [options.authWaitMs] - Espera máxima si la sesión no se puede renovar por un fallo pasajero
  */
 export function executeCodexTask({
@@ -57,6 +59,7 @@ export function executeCodexTask({
   owner,
   permissionMode = 'acceptEdits',
   restricted = false,
+  sandboxDir,
   model,
   attachments,
   effort,
@@ -70,8 +73,11 @@ export function executeCodexTask({
     throw new Error('Ya tienes una tarea en ejecución. Cancélala primero.');
   }
 
-  const targetDir = workspace && fs.existsSync(workspace) ? workspace : projectRoot;
-  const temp = writeTempAttachments(attachments);
+  // Sin jaula, una tarea podría leer las sesiones y claves del servidor: mejor no ejecutarla
+  if (sandboxDir && !jailAvailable()) throw new Error(JAIL_MISSING);
+
+  const targetDir = workspace && fs.existsSync(workspace) ? workspace : (sandboxDir || projectRoot);
+  const temp = writeTempAttachments(attachments, sandboxDir ? path.join(sandboxDir, '.adjuntos') : null);
   const images = temp ? temp.files.filter(f => IMAGE_EXT.test(f)) : [];
   const others = temp ? temp.files.filter(f => !IMAGE_EXT.test(f)) : [];
   if (others.length) {
@@ -81,16 +87,19 @@ export function executeCodexTask({
   let sandbox = SANDBOX_MODES[permissionMode] || 'workspace-write';
   if (restricted && sandbox === 'danger-full-access') sandbox = 'workspace-write';
 
+  const jail = sandboxDir
+    ? codexJail({ binary: getCodexBinary(), dir: sandboxDir, workspace: targetDir, readOnly: sandbox === 'read-only' })
+    : null;
   const args = [
     'exec',
     '--json',
     '--skip-git-repo-check',
     '--color', 'never',
     '-C', targetDir,
-    '-s', sandbox,
+    ...(jail ? jail.permissions : ['-s', sandbox]),
     '-c', 'approval_policy="never"'
   ];
-  if (sandbox === 'workspace-write') {
+  if (!jail && sandbox === 'workspace-write') {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
     // Codex recuerda en la conversación las carpetas de --add-dir. Las de adjuntos se borran al acabar y, al
     // retomarla, el sandbox no arrancaba (bwrap: Can't bind mount): se vacía la lista guardada.
@@ -98,7 +107,7 @@ export function executeCodexTask({
   }
   // Las aplicaciones conectadas a la cuenta de ChatGPT (Google Drive, correo…) son del administrador
   if (restricted) args.push('-c', 'features.apps=false');
-  const env = withPython({ ...process.env });
+  const env = jail ? { ...jail.env } : withPython({ ...process.env });
   if (permissionBridge?.secrets) {
     env.BLUECHAT_PERMISSION_URL = permissionBridge.url;
     env.BLUECHAT_PERMISSION_SECRET = permissionBridge.secret;
@@ -151,7 +160,7 @@ export function executeCodexTask({
         lockThread(resumeId);
         let result;
         try {
-          result = await runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread: lockThread, onEvent: event => {
+          result = await runCodexAttempt({ args, images, env, jail, targetDir, resumeId, input, retry, task, owner, onThread: lockThread, onEvent: event => {
             if (event.type === 'text_delta') {
               if (firstDelta && accumulatedText) {
                 accumulatedText += '\n\n';
@@ -222,7 +231,7 @@ export function executeCodexTask({
   return { taskId, sessionId: sessionId || null };
 }
 
-function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread, onEvent }) {
+function runCodexAttempt({ args, images, env, jail, targetDir, resumeId, input, retry, task, owner, onThread, onEvent }) {
   const imageArgs = images.flatMap(img => ['-i', img]);
   // En exec, --image acepta varios valores y consumiría los argumentos posicionales.
   // En resume, las imágenes pertenecen al subcomando.
@@ -233,7 +242,7 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   const spawnOptions = { cwd: targetDir, env, stdio: ['pipe', 'pipe', 'pipe'] };
   const child = process.platform === 'win32'
     ? spawn('cmd.exe', ['/c', bin, ...invocation], spawnOptions)
-    : spawn(bin, invocation, { ...spawnOptions, detached: true });
+    : spawn(jail?.command || bin, [...(jail?.prefix || []), ...invocation], { ...spawnOptions, detached: true });
 
   task.child = child;
   let capturedSessionId = resumeId || null;

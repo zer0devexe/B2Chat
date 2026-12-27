@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { trackAgyImages, openLinkStart } from './generatedImages.js';
 import { withPython } from './pythonShim.js';
+import { agyJail, jailAvailable } from './jail.js';
 import { retryWhileTemporary } from './authWait.js';
 import { spawn } from 'child_process';
 import { createInterface } from 'node:readline';
@@ -88,8 +89,8 @@ export function probeAgyAuth(binary = getAgyBinary(), { spawnFn = spawn, timeout
 }
 
 // Antigravity solo distingue entre aprobar todo o denegar (sin terminal) lo que pide aprobación
-// Antigravity no aísla la terminal (su --sandbox deja escribir en todo el servidor), así que los usuarios aislados
-// no la tienen. Si el modelo no lo sabe, la intenta usar y la respuesta se queda en «acciones denegadas».
+// Antigravity no aísla la terminal (su --sandbox deja escribir en todo el servidor): los usuarios aislados solo la
+// tienen dentro de la jaula de BlueChat. Donde no se puede crear, se quedan sin ella; si el modelo no lo sabe, la intenta usar y la respuesta se queda en «acciones denegadas».
 const NO_TERMINAL_HINT = 'No puedes usar la terminal ni ejecutar programas en esta tarea: no lo intentes. Si la petición lo necesita '
   + '(por ejemplo, crear un PDF o un documento de Office), dilo en una frase y recomienda elegir un modelo de Claude o ChatGPT, que sí pueden. '
   + 'Sí puedes generar imágenes y escribir archivos de texto en la carpeta de trabajo.';
@@ -127,6 +128,7 @@ function mapTool(name = '', p = {}) {
 /**
  * Ejecutar una tarea con Antigravity CLI (cuenta de Google con Google AI Pro/Ultra). Emite los mismos eventos que el runner de Claude.
  * @param {boolean} [options.restricted] - Usuario con carpetas limitadas: nunca aprueba comandos sin preguntar
+ * @param {string} [options.sandboxDir] - Carpeta de un usuario aislado: Antigravity se ejecuta en una jaula que solo ve esa carpeta
  */
 export function executeAgyTask({
   prompt,
@@ -135,6 +137,7 @@ export function executeAgyTask({
   owner,
   permissionMode = 'acceptEdits',
   restricted = false,
+  sandboxDir,
   model,
   effort,
   attachments,
@@ -154,13 +157,16 @@ export function executeAgyTask({
   const probeAuth = _deps.probeAgyAuth || probeAgyAuth;
   const checkAuthError = _deps.isAgyAuthError || isAgyAuthError;
 
-  const targetDir = workspace && fs.existsSync(workspace) ? workspace : projectRoot;
-  const temp = writeTempAttachments(attachments);
+  const targetDir = workspace && fs.existsSync(workspace) ? workspace : (sandboxDir || projectRoot);
+  const jail = sandboxDir && (_deps.jailAvailable || jailAvailable)()
+    ? agyJail({ binary: binaryFn(), dir: sandboxDir, workspace: targetDir, readOnly: permissionMode === 'plan' })
+    : null;
+  const temp = writeTempAttachments(attachments, sandboxDir ? path.join(sandboxDir, '.adjuntos') : null);
   if (temp) {
     prompt = `${prompt}\n\nArchivos adjuntos por el usuario (léelos): ${temp.files.join(' ')}`;
   }
 
-  if (restricted) prompt = `${NO_TERMINAL_HINT}\n\n${prompt}`;
+  if (restricted && !jail) prompt = `${NO_TERMINAL_HINT}\n\n${prompt}`;
 
   const args = ['-p', prompt, '--output-format', 'stream-json', '--print-timeout', '60m'];
   if (model) args.push('--model', model.replace(/^agy:/, ''));
@@ -170,6 +176,8 @@ export function executeAgyTask({
   if (SKIP_PERMISSION_MODES.has(permissionMode) && !restricted) args.push('--dangerously-skip-permissions');
   // Usuario aislado: puede escribir en su carpeta (fuera de ella Antigravity lo deniega), pero sin terminal
   if (restricted && ['auto', 'acceptEdits'].includes(permissionMode)) args.push('--mode', 'accept-edits');
+
+  if (jail) args.push(...jail.permissions);
 
   const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
@@ -200,10 +208,10 @@ export function executeAgyTask({
 
     const isWin = process.platform === 'win32';
     const bin = binaryFn();
-    const env = withPython(process.env);
+    const env = jail ? jail.env : withPython(process.env);
     const child = isWin
       ? spawnFn(bin, args, { cwd: targetDir, env, stdio: ['ignore', 'pipe', 'pipe'] })
-      : spawnFn(bin, args, { cwd: targetDir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      : spawnFn(jail?.command || bin, [...(jail?.prefix || []), ...args], { cwd: targetDir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     activeProcesses.set(owner, child);
 
     let accumulatedText = '';
@@ -276,7 +284,9 @@ export function executeAgyTask({
         const denied = (p.denied_actions || []).map(a => a.display_name || a.action);
         if (denied.length) {
           emittedOutput = true;
-          const reason = restricted
+          const reason = jail
+            ? 'Gemini no ha podido completar una parte porque necesitaba salir de tu carpeta.'
+            : restricted
             ? 'Gemini no ha podido completar una parte porque necesitaba ejecutar programas o salir de tu carpeta. Prueba con un modelo de Claude o ChatGPT.'
             : `Acciones denegadas (necesitan el modo automático): ${[...new Set(denied)].join(', ')}`;
           const note = `${accumulatedText ? '\n\n' : ''}_${reason}_`;
