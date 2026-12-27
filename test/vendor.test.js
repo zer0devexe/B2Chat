@@ -30,7 +30,6 @@ function solicitar(puerto, ruta) {
 
 test('vendor: servidor real, lista cerrada de archivos y bibliotecas locales', { timeout: 30000 }, async (t) => {
   const temporal = await mkdtemp(path.join(os.tmpdir(), 'bluechat-vendor-'));
-  t.after(() => rm(temporal, { recursive: true, force: true }));
   const reserva = net.createServer();
   reserva.listen(0, '127.0.0.1');
   await once(reserva, 'listening');
@@ -38,7 +37,9 @@ test('vendor: servidor real, lista cerrada de archivos y bibliotecas locales', {
   await new Promise((resolve, reject) => reserva.close((error) => error ? reject(error) : resolve()));
   const envFile = path.join(temporal, '.env');
   await writeFile(envFile, `PORT=${puerto}\nHOST=127.0.0.1\n`);
-  const env = { ...process.env, BLUECHAT_DATA_DIR: temporal, BLUECHAT_ENV_FILE: envFile };
+  const env = { ...process.env, BLUECHAT_DATA_DIR: temporal, BLUECHAT_ENV_FILE: envFile, HOME: temporal, USERPROFILE: temporal };
+  // Con su propio HOME, el servidor de prueba no ve ni renueva las sesiones reales de los CLI
+  for (const clave of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME']) delete env[clave];
   delete env.PORT;
   delete env.HOST;
   const hijo = spawn(process.execPath, ['server/index.js'], { cwd: raiz, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -48,11 +49,14 @@ test('vendor: servidor real, lista cerrada de archivos y bibliotecas locales', {
   hijo.stdout.on('data', (chunk) => { salida += chunk; });
   hijo.stderr.on('data', (chunk) => { salida += chunk; });
   t.after(async () => {
-    if (hijo.exitCode !== null || hijo.signalCode !== null) return;
-    const terminado = once(hijo, 'exit');
-    hijo.kill('SIGTERM');
-    const limite = setTimeout(() => hijo.kill('SIGKILL'), 3000);
-    try { await terminado; } finally { clearTimeout(limite); }
+    if (hijo.exitCode === null && hijo.signalCode === null) {
+      const terminado = once(hijo, 'exit');
+      hijo.kill('SIGTERM');
+      const limite = setTimeout(() => hijo.kill('SIGKILL'), 3000);
+      try { await terminado; } finally { clearTimeout(limite); }
+    }
+    // Después de parar el servidor: si aún escribe, no se puede borrar la carpeta
+    await rm(temporal, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   const limite = Date.now() + 20000;

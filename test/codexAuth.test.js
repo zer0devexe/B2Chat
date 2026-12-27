@@ -21,7 +21,12 @@ if (process.argv[2] === 'app-server') {
     if (request.method !== 'account/read') return;
     if (request.params.refreshToken !== true) process.exit(2);
     trace('refresh');
-    if (mode !== 'revoked') {
+    if (mode === 'revoked') return send({ id: request.id, error: { code: -32603, message: 'refresh_token_reused' } });
+    if (mode === 'logout') return send({ id: request.id, result: { account: null } });
+    if (mode === 'network' || mode === 'network401') {
+      return send({ id: request.id, error: { code: -32603, message: 'failed to refresh token: connection timed out' } });
+    }
+    if (mode !== 'cached') {
       const exp = Math.floor(Date.now() / 1000) + 3600;
       const access = Buffer.from(JSON.stringify({ exp })).toString('base64url');
       fs.writeFileSync(authFile, JSON.stringify({
@@ -54,7 +59,7 @@ if (process.argv[2] === 'app-server') {
       return;
     }
     send({ type: 'thread.started', thread_id: 'fixture-session' });
-    const expired = mode === 'always401' || (mode === 'first401' && resume < 0);
+    const expired = mode === 'always401' || mode === 'network401' || (mode === 'once401' && attempts === 1) || (mode === 'first401' && resume < 0);
     if (expired) {
       if (mode === 'first401') send({ type: 'item.completed', item: { id: 'tool', type: 'file_change' } });
       send({ type: 'turn.failed', error: { message: 'Unexpected status 401 Unauthorized' } });
@@ -92,14 +97,14 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
   await fs.writeFile(bin, `#!${process.execPath}\n${fakeCodex}`, { mode: 0o700 });
 
   const { executeCodexTask } = await import('../server/codexRunner.js');
-  const { codexReconnectRequired, onCodexReconnectChanged, ensureCodexAuth, startCodexAuthChecks } = await import('../server/codexAuth.js');
+  const { codexReconnectRequired, onCodexReconnectChanged, ensureCodexAuth, readCodexAuth, startCodexAuthChecks } = await import('../server/codexAuth.js');
   const { cancelActiveTask, isTaskActive } = await import('../server/claudeRunner.js');
   const notices = [];
   onCodexReconnectChanged(required => notices.push(required));
   const traceFile = path.join(dir, 'trace');
   const trace = async () => (await fs.readFile(traceFile, 'utf8')).trim().split('\n').filter(Boolean);
-  async function prepare(mode, { expired = false } = {}) {
-    const exp = expired ? 1 : Math.floor(Date.now() / 1000) + 7200;
+  async function prepare(mode, { expired = false, remaining = 7200 } = {}) {
+    const exp = expired ? 1 : Math.floor(Date.now() / 1000) + remaining;
     const access = Buffer.from(JSON.stringify({ exp })).toString('base64url');
     await fs.writeFile(path.join(dir, 'auth.json'), JSON.stringify({
       auth_mode: 'chatgpt', last_refresh: mode, tokens: { access_token: 'fixture.' + access + '.fixture' }
@@ -107,9 +112,9 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
     await fs.writeFile(path.join(dir, 'mode'), mode);
     await fs.writeFile(traceFile, '');
   }
-  function run(owner = 'admin', sessionId = null) {
+  function run(owner = 'admin', sessionId = null, authWaitMs = 0) {
     return new Promise(resolve => executeCodexTask({
-      owner, sessionId, workspace: dir, prompt: 'Tarea de prueba', model: 'gpt-test',
+      owner, sessionId, workspace: dir, prompt: 'Tarea de prueba', model: 'gpt-test', authWaitMs,
       onEvent() {}, onDone: resolve, onError: resolve
     }));
   }
@@ -200,7 +205,75 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
     assert.deepEqual(await trace(), ['exec']);
   });
 
-  await t.test('publica un aviso cuando el CLI conserva la credencial vencida', async () => {
+  await t.test('reintenta el mensaje original tras un 401 sin trabajo previo', async () => {
+    await prepare('once401');
+    assert.equal((await run()).success, true);
+    assert.deepEqual(await trace(), ['exec', 'refresh', 'exec']);
+  });
+
+  await t.test('renueva con antelación y permite trabajar durante un fallo de red', async () => {
+    await prepare('network', { remaining: 600 });
+    assert.equal((await run()).success, true);
+    assert.equal((await run()).success, true);
+    assert.deepEqual(await trace(), ['refresh', 'exec', 'exec']);
+    assert.equal(codexReconnectRequired(), false);
+  });
+
+  await t.test('un 401 concurrente impide reutilizar la credencial rechazada', async () => {
+    await prepare('network401', { remaining: 600 });
+    const check = ensureCodexAuth();
+    const rejected = ensureCodexAuth({ rejected: readCodexAuth() });
+    assert.equal(await check, 'reconnect');
+    assert.equal(await rejected, 'reconnect');
+    assert.match((await run()).message, /temporalmente/);
+    assert.deepEqual(await trace(), ['refresh']);
+    assert.equal(codexReconnectRequired(), false);
+  });
+
+  await t.test('un perfil en caché con token vencido no demuestra revocación', async () => {
+    await prepare('cached', { expired: true });
+    assert.match((await run()).message, /temporalmente/);
+    assert.equal(codexReconnectRequired(), false);
+    assert.deepEqual(await trace(), ['refresh']);
+  });
+
+  await t.test('la tarea espera un fallo pasajero y continúa sola', async () => {
+    await prepare('network401');
+    const task = run('admin', null, 20_000);
+    while (!(await trace()).includes('refresh')) await new Promise(resolve => setTimeout(resolve, 50));
+    await fs.writeFile(path.join(dir, 'mode'), 'recovered');
+    assert.equal((await task).success, true);
+    assert.equal(codexReconnectRequired(), false);
+    assert.deepEqual(notices, []);
+  });
+
+  await t.test('reintenta automáticamente con espera creciente tras un 401 y un fallo de red', async t => {
+    await prepare('network401');
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const timers = [];
+    const timeout = globalThis.setTimeout;
+    t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+      if (![5000, 10000].includes(ms)) return timeout(callback, ms, ...args);
+      timers.push({ callback, ms });
+      return { unref() {} };
+    });
+    assert.match((await run()).message, /temporalmente/);
+    assert.match((await run()).message, /temporalmente/);
+    assert.deepEqual(await trace(), ['exec', 'refresh']);
+    assert.equal(timers[0].ms, 5000);
+    now += 5000;
+    assert.equal(await timers[0].callback(), 'reconnect');
+    assert.equal(timers[1].ms, 10000);
+    await fs.writeFile(path.join(dir, 'mode'), 'recovered');
+    now += 10000;
+    assert.equal(await timers[1].callback(), 'ready');
+    assert.equal((await run()).success, true);
+    assert.deepEqual(await trace(), ['exec', 'refresh', 'refresh', 'refresh', 'exec']);
+    assert.deepEqual(notices, []);
+  });
+
+  await t.test('avisa ante una revocación y detecta el nuevo inicio de sesión', async () => {
     await prepare('revoked', { expired: true });
     assert.match((await run()).message, /Reconecta ChatGPT/);
     assert.equal(codexReconnectRequired(), true);
@@ -209,6 +282,22 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
     await prepare('manual-login');
     assert.equal(await ensureCodexAuth(), 'ready');
     assert.deepEqual(notices, [true, false]);
+  });
+
+  await t.test('detecta una cuenta cerrada y se recupera en la siguiente comprobación', async t => {
+    let check;
+    t.mock.method(globalThis, 'setInterval', (callback, delay) => {
+      assert.ok(delay <= 5000);
+      check = callback;
+      return { unref() {} };
+    });
+    startCodexAuthChecks();
+    await prepare('logout', { expired: true });
+    assert.equal(await check(), 'reconnect');
+    assert.equal(codexReconnectRequired(), true);
+    await prepare('login');
+    assert.equal(await check(), 'ready');
+    assert.equal(codexReconnectRequired(), false);
   });
 
   await t.test('un segundo 401 termina el único reintento', async () => {

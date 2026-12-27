@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -351,22 +351,87 @@ let statusAt = 0;
 let agyAuth = null;
 let agyAuthAt = 0;
 let agyAuthProbe = null;
+let codexLoggedIn = false;
+const agyListeners = new Set();
+
+/** Avisa cuando Antigravity pasa a estar conectado o deja de estarlo */
+export function onAgyAuthChange(listener) {
+  agyListeners.add(listener);
+  return () => agyListeners.delete(listener);
+}
+
+/**
+ * ¿Hay sesión en Codex? Solo cuenta como desconectado si el propio CLI lo dice: si tarda demasiado o no
+ * puede arrancar en ese momento (p. ej. mientras se actualiza) se mantiene lo último que se supo.
+ */
+export function codexLoginFromStatus(error, previous) {
+  if (!error) return true;
+  if (error.code === 'ENOENT') return false; // no está instalado
+  const output = `${error.stdout || ''}${error.stderr || ''}`;
+  return /not logged in/i.test(output) ? false : previous;
+}
 
 export function refreshAgyAuth({ force = false } = {}) {
   if (!useAgy()) return;
   if (agyAuthProbe) return agyAuthProbe;
   if (!force && Date.now() - agyAuthAt < STATUS_TTL_MS) return;
   agyAuthProbe = probeAgyAuth().then(result => {
-    agyAuth = result;
     agyAuthAt = Date.now();
+    // null = no contestó a tiempo: no significa que se haya cerrado la sesión
+    if (result === null || result === agyAuth) return;
+    agyAuth = result;
     statusCache = null;
+    for (const listener of agyListeners) listener(agyAuth);
   }).finally(() => { agyAuthProbe = null; });
   return agyAuthProbe;
+}
+
+// Mientras Antigravity no tenga sesión se vuelve a mirar solo, para detectar el acceso sin pulsar nada
+const AGY_RECHECK_MS = 60 * 1000;
+let agyTimer = null;
+
+export function startAgyAuthMonitor() {
+  if (agyTimer) return;
+  agyTimer = setInterval(() => {
+    if (agyAuth !== true) refreshAgyAuth()?.catch(() => {});
+  }, AGY_RECHECK_MS);
+  agyTimer.unref?.();
+}
+
+let codexLoginAt = 0;
+let codexLoginCheck = null;
+const codexLoginListeners = new Set();
+
+/** Avisa cuando cambia si hay sesión en Codex */
+export function onCodexLoginChange(listener) {
+  codexLoginListeners.add(listener);
+  return () => codexLoginListeners.delete(listener);
+}
+
+/** Pregunta a Codex si hay sesión, sin bloquear el servidor. Una sola consulta a la vez. */
+export function refreshCodexLogin() {
+  if (codexLoginCheck) return codexLoginCheck;
+  if (Date.now() - codexLoginAt < STATUS_TTL_MS) return Promise.resolve();
+  codexLoginCheck = new Promise(resolve => {
+    // Codex escribe el estado en stderr y sale con código 1 si no hay sesión
+    const child = execFile(getCodexBinary(), ['login', 'status'], { encoding: 'utf-8', timeout: 10000, windowsHide: true },
+      (error, stdout, stderr) => resolve(error && Object.assign(error, { stdout, stderr })));
+    child.stdin?.end();
+  }).catch(error => error).then(error => {
+    codexLoginAt = Date.now();
+    const next = codexLoginFromStatus(error, codexLoggedIn);
+    if (next === codexLoggedIn) return;
+    codexLoggedIn = next;
+    statusCache = null;
+    for (const listener of codexLoginListeners) listener(next);
+  }).finally(() => { codexLoginCheck = null; });
+  return codexLoginCheck;
 }
 
 /** Olvidar el estado en caché (p. ej. tras instalar Antigravity o Gemini CLI) */
 export function invalidateProvidersStatus() {
   agyAuthAt = 0;
+  codexLoginAt = 0;
   agyCatalogAt = 0;
   statusCache = null;
 }
@@ -375,25 +440,18 @@ onGeminiAuthChange(() => invalidateProvidersStatus());
 
 export function getProvidersStatus() {
   refreshAgyAuth();
+  refreshCodexLogin();
   const reconnectRequired = codexReconnectRequired();
   const withCodexNotice = () => ({
     ...statusCache,
     codex: { loggedIn: statusCache.codex.loggedIn && !reconnectRequired, reconnectRequired }
   });
   if (statusCache && Date.now() - statusAt < STATUS_TTL_MS) return withCodexNotice();
-  let codex = false;
-  try {
-    // Codex escribe el estado en stderr y sale con código 1 si no hay sesión
-    execFileSync(getCodexBinary(), ['login', 'status'], { encoding: 'utf-8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
-    codex = true;
-  } catch {
-    codex = false;
-  }
   const geminiAuth = getGeminiAuthState();
   const agyActive = useAgy();
   const gemini = agyActive ? agyAuth : geminiAuth.loggedIn;
   statusCache = {
-    codex: { loggedIn: codex },
+    codex: { loggedIn: codexLoggedIn },
     gemini: {
       loggedIn: gemini,
       account: geminiAuth.account,

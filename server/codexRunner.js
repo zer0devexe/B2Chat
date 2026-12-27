@@ -4,7 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
+import { retryWhileTemporary } from './authWait.js';
+import { codexReconnectRequired, ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
 import { trackCodexImages } from './codexImages.js';
 
@@ -24,6 +25,8 @@ const UNAUTHORIZED = /\b(?:401\s+Unauthorized|(?:HTTP|status(?: code)?)\s*[:=]?\
 const AUTH_FAILURE = /not logged in|login required|invalid_grant|token[_ ](?:expired|revoked|reused|invalidated)|(?:access|refresh)[ _]token[^\n]{0,80}(?:expired|revoked|already used|could not be refreshed)/i;
 const isAuthError = message => UNAUTHORIZED.test(message) || AUTH_FAILURE.test(message);
 const RECONNECT_MESSAGE = 'Reconecta ChatGPT. El administrador debe volver a iniciar sesión desde Cuenta → Clave y modo.';
+const authMessage = () => codexReconnectRequired() ? RECONNECT_MESSAGE
+  : 'No se pudo renovar la sesión de ChatGPT temporalmente. Se reintentará la renovación automáticamente. Vuelve a enviar el mensaje en unos instantes.';
 const THREAD_BUSY = /thread-store conflict|already has an active writer/i;
 const THREAD_BUSY_MESSAGE = 'Codex aún está cerrando esta conversación o la tiene abierta en otra instancia. Espera unos segundos y vuelve a enviar el mensaje.';
 const THREAD_RETRY_DELAYS = [250, 500, 1000, 2000, 4000, 8000];
@@ -43,6 +46,7 @@ function hasOwnWritableRoots() {
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
  * @param {boolean} [options.restricted] - Usuario con carpetas limitadas: nunca sale del sandbox del workspace
+ * @param {number} [options.authWaitMs] - Espera máxima si la sesión no se puede renovar por un fallo pasajero
  */
 export function executeCodexTask({
   prompt,
@@ -55,6 +59,7 @@ export function executeCodexTask({
   attachments,
   effort,
   permissionBridge,
+  authWaitMs,
   onEvent,
   onDone,
   onError
@@ -164,19 +169,26 @@ export function executeCodexTask({
     return { sessionId: resumeId || null, message: THREAD_BUSY_MESSAGE };
   };
 
+  // Un fallo pasajero (red, OpenAI caído) se espera aquí: la tarea sigue sola en cuanto se renueva la sesión
+  const waitForAuth = (options) => retryWhileTemporary(
+    async () => ensureCodexAuth(options),
+    (state) => state === 'reconnect' && !codexReconnectRequired(),
+    { isCanceled: () => activeProcesses.get(owner) !== task, waitMs: authWaitMs, retryMs: 1000 }
+  );
+
   async function run() {
-    const initialAuth = await ensureCodexAuth();
+    const initialAuth = await waitForAuth();
     if (activeProcesses.get(owner) !== task) return { message: 'Tarea cancelada' };
-    if (initialAuth === 'reconnect') return { message: RECONNECT_MESSAGE };
+    if (initialAuth === 'reconnect') return { message: authMessage() };
 
     const attemptedAuth = readCodexAuth();
     const first = await attempt(sessionId, prompt);
     if (!first.authError || activeProcesses.get(owner) !== task) return first;
 
-    const refreshed = await ensureCodexAuth({ rejected: attemptedAuth });
+    const refreshed = await waitForAuth({ rejected: attemptedAuth });
     if (activeProcesses.get(owner) !== task) return { ...first, message: 'Tarea cancelada' };
     if (refreshed === 'unmanaged') return { ...first, message: 'La autenticación de Codex falló. Pide al administrador que compruebe su configuración.' };
-    if (refreshed === 'reconnect') return first;
+    if (refreshed === 'reconnect') return { ...first, message: authMessage() };
 
     console.info('[codex] Reintentando una vez la tarea tras renovar la sesión.');
     // Si ya hubo trabajo, continuar el mismo turno desde su contexto para evitar repetir acciones.

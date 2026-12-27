@@ -670,6 +670,31 @@ function initApp() {
 
 let reconnectTimer = null;
 
+// El servidor manda un latido cada 25 s: si deja de llegar, la conexión está muerta aunque parezca abierta
+const HEARTBEAT_TIMEOUT_MS = 70 * 1000;
+let lastServerMessageAt = 0;
+
+function reconnectNow() {
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    // El cierre de una conexión muerta puede tardar: que no pise a la nueva
+    ws.onopen = ws.onclose = ws.onmessage = null;
+    ws.close();
+  }
+  connectWebSocket();
+}
+
+function checkHeartbeat() {
+  if (!authToken || ws?.readyState !== WebSocket.OPEN || !lastServerMessageAt) return;
+  if (Date.now() - lastServerMessageAt > HEARTBEAT_TIMEOUT_MS) reconnectNow();
+}
+setInterval(checkHeartbeat, 10 * 1000);
+
+// Vuelve la red: no esperar al siguiente intento
+window.addEventListener('online', () => {
+  if (authToken && ws) reconnectNow();
+});
+
 // Al volver a la app (el móvil corta el WebSocket en segundo plano) reconectar sin esperar
 document.addEventListener('visibilitychange', () => {
   const visible = document.visibilityState === 'visible';
@@ -680,6 +705,8 @@ document.addEventListener('visibilitychange', () => {
   if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
     clearTimeout(reconnectTimer);
     connectWebSocket();
+  } else {
+    checkHeartbeat();
   }
 });
 
@@ -691,9 +718,11 @@ function connectWebSocket() {
   if (statusIndicator) statusIndicator.className = 'status-indicator';
   if (statusText) statusText.textContent = 'Conectando...';
 
+  lastServerMessageAt = 0;
   ws = new WebSocket(wsUrl);
 
   ws.onopen = () => {
+    lastServerMessageAt = Date.now();
     if (statusIndicator) statusIndicator.className = 'status-indicator';
     if (statusText) statusText.textContent = 'Conectado';
     ws.send(JSON.stringify({ type: 'auth', token: authToken, visible: document.visibilityState === 'visible' }));
@@ -716,6 +745,7 @@ function connectWebSocket() {
   };
 
   ws.onmessage = (event) => {
+    lastServerMessageAt = Date.now();
     try {
       const data = JSON.parse(event.data);
       handleWsMessage(data);
@@ -2844,6 +2874,7 @@ function handleWsMessage(data) {
     case 'auth_success':
       if (data.user) applyCurrentUser(data.user);
       if (typeof data.codexReconnectRequired === 'boolean') updateCodexReconnect(data.codexReconnectRequired);
+      if (data.claudeNotice !== undefined) applyClaudeAuthNotice(data.claudeNotice);
       if (data.workspace) updateWorkspaceUI(data.workspace);
       // La tarea siguió en el servidor mientras no había conexión: recuperar lo generado
       if (data.liveTask) {

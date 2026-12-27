@@ -17,8 +17,12 @@ const DEFAULT_OAUTH_SCOPES = [
 
 const PROACTIVE_REFRESH_BUFFER_MS = 15 * 60 * 1000;
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
-const DEFAULT_MONITOR_INTERVAL_MS = 15 * 60 * 1000;
+// Bastante menor que el margen de renovación: si no, el token podía caducar entre dos comprobaciones
+const DEFAULT_MONITOR_INTERVAL_MS = 5 * 60 * 1000;
 const INITIAL_MONITOR_DELAY_MS = 5 * 1000;
+const TRANSIENT_RETRY_BASE_MS = 10 * 1000;
+const TRANSIENT_RETRY_MAX_MS = 5 * 60 * 1000;
+const DEFAULT_WATCH_DEBOUNCE_MS = 200;
 const LOGIN_FLOW_TTL_MS = 10 * 60 * 1000;
 const CLI_REFRESH_TIMEOUT_MS = 25 * 1000;
 const HTTP_TIMEOUT_MS = 15 * 1000;
@@ -30,21 +34,34 @@ const PERMANENT_OAUTH_ERRORS = new Set([
   'access_denied'
 ]);
 
-const AUTH_ERROR_PATTERNS = [
+const PROXY_AUTH_PATTERN = /\b407\b|proxy authentication required/i;
+
+const TRANSIENT_ERROR_PATTERN = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|fetch failed|network(?:\s+error|\s+timeout)?|socket hang up|timed?\s*out|status(?:\s+code)?\s*[:=]?\s*5\d\d|\b50[0234]\b|service unavailable|bad gateway|gateway timeout|too many requests|\b429\b/i;
+
+const PERMANENT_CLI_AUTH_PATTERNS = [
   /manual authorization is required/i,
   /invalid_grant/i,
+  /unauthorized_client/i,
+  /invalid_client/i,
+  /access_denied/i,
+  /token has been expired or revoked/i,
+  /refresh token.*(?:revoked|expired|invalid|missing)/i,
+  /(?:revoked|expired|invalid|missing).*refresh token/i,
+  /no cached credentials/i,
+  /please run the gemini cli in an interactive terminal to log in/i
+];
+
+const AUTH_ERROR_PATTERNS = [
+  ...PERMANENT_CLI_AUTH_PATTERNS,
   /invalid_token/i,
   /\bunauthenticated\b/i,
   /\b401\b.*(?:unauth|auth|credential|token)/i,
   /(?:unauth|auth|credential|token).*\b401\b/i,
   /authentication required/i,
   /failed to authenticate/i,
-  /token has been expired or revoked/i,
   /request had invalid authentication credentials/i,
   /could not refresh access token/i,
-  /fatalauthenticationerror/i,
-  /no cached credentials/i,
-  /please run the gemini cli in an interactive terminal to log in/i
+  /fatalauthenticationerror/i
 ];
 
 const INELIGIBLE_TIER_PATTERN = /IneligibleTierError|no longer supported for Gemini Code Assist/i;
@@ -53,15 +70,51 @@ function base64Url(buf) {
   return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function hashSecret(value) {
+  if (typeof value !== 'string' || !value) return null;
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function credentialsFingerprint(creds) {
+  if (!creds || (!creds.access_token && !creds.refresh_token)) return null;
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([
+      typeof creds.access_token === 'string' ? creds.access_token : '',
+      typeof creds.refresh_token === 'string' ? creds.refresh_token : '',
+      Number.isFinite(Number(creds.expiry_date)) ? Number(creds.expiry_date) : ''
+    ]))
+    .digest('hex');
+}
+
 /**
  * Detecta si un error de ejecución de Gemini CLI corresponde a sesión/token OAuth caducado o inválido.
- * No marca como error de auth los errores de cuenta no elegible (IneligibleTierError).
+ * No marca como error de auth los errores de cuenta no elegible (IneligibleTierError), errores de proxy
+ * ni errores temporales de red/servidor sin rechazo OAuth explícito.
  */
 export function isGeminiAuthError({ exitCode = null, failure = '', stderr = '' } = {}) {
   const combined = `${failure || ''}\n${stderr || ''}`;
   if (INELIGIBLE_TIER_PATTERN.test(combined)) return false;
+  if (PROXY_AUTH_PATTERN.test(combined)) return false;
+  if (PERMANENT_CLI_AUTH_PATTERNS.some((pattern) => pattern.test(combined))) return true;
+  if (TRANSIENT_ERROR_PATTERN.test(combined)) return false;
   if (exitCode === 41) return true;
   return AUTH_ERROR_PATTERNS.some((pattern) => pattern.test(combined));
+}
+
+/**
+ * Detecta si un fallo del respaldo por CLI confirma de forma inequívoca que la sesión fue revocada
+ * o requiere autorización manual (evita falsos positivos con stderr genérico o fallos temporales).
+ */
+function isPermanentCliAuthError({ exitCode = null, stderr = '', timedOut = false } = {}) {
+  if (timedOut) return false;
+  const text = String(stderr || '');
+  if (INELIGIBLE_TIER_PATTERN.test(text)) return false;
+  if (PROXY_AUTH_PATTERN.test(text)) return false;
+  if (PERMANENT_CLI_AUTH_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  if (TRANSIENT_ERROR_PATTERN.test(text)) return false;
+  if (exitCode === 41 && /authentication required/i.test(text)) return true;
+  return false;
 }
 
 /**
@@ -213,6 +266,7 @@ function defaultRunCliRefresh(binary) {
       resolve({
         ok: !err,
         exitCode: typeof err?.code === 'number' ? err.code : err ? 1 : 0,
+        timedOut: Boolean(err?.killed || err?.signal === 'SIGTERM' || err?.code === 'ETIMEDOUT'),
         stdout: String(stdout || ''),
         stderr: String(stderr || err?.message || '')
       });
@@ -232,19 +286,38 @@ export function createGeminiAuthManager({
   getClientConfig = null,
   fetchImpl = globalThis.fetch,
   runCliRefresh = defaultRunCliRefresh,
-  now = () => Date.now()
+  now = () => Date.now(),
+  transientRetryBaseMs = TRANSIENT_RETRY_BASE_MS,
+  transientRetryMaxMs = TRANSIENT_RETRY_MAX_MS,
+  watchDebounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
+  scheduleTimer = (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return t;
+  },
+  clearScheduledTimer = (t) => clearTimeout(t)
 } = {}) {
   let cachedClientConfig = null;
   let refreshPromise = null;
   let refreshing = false;
   let needsReauth = false;
   let reauthMarkedAt = 0;
+  let rejectedFingerprint = null;
+  let rejectedRefreshTokenHash = null;
+  let lastWrittenFingerprint = null;
   let notice = null;
   let lastError = null;
   let lastRefreshAt = null;
+  let transientFailures = 0;
+  let nextRetryAt = 0;
+  let retryTimer = null;
   let pendingFlow = null; // { id, codeVerifier, state, authUrl, redirectUri, startedAt, expiresAt, status, error }
   let monitorTimer = null;
   let initialTimer = null;
+  let credsWatcher = null;
+  let watchDebounceTimer = null;
+  let monitorActive = false;
+  let emitting = false;
   const listeners = new Set();
 
   const paths = () => {
@@ -283,6 +356,7 @@ export function createGeminiAuthManager({
     );
     const merged = { ...existing, ...cleaned };
     atomicWriteJson(oauthCreds, merged, { mode: 0o600 });
+    lastWrittenFingerprint = credentialsFingerprint(merged);
     return merged;
   }
 
@@ -376,25 +450,94 @@ export function createGeminiAuthManager({
     };
   }
 
+  function clearTransientRetry({ resetCount = true } = {}) {
+    if (retryTimer) {
+      clearScheduledTimer(retryTimer);
+      retryTimer = null;
+    }
+    nextRetryAt = 0;
+    if (resetCount) transientFailures = 0;
+  }
+
+  function scheduleTransientRetry({ force = false, failedFingerprint = null } = {}) {
+    if (retryTimer) {
+      clearScheduledTimer(retryTimer);
+      retryTimer = null;
+    }
+    transientFailures += 1;
+    const delayMs = Math.min(transientRetryMaxMs, transientRetryBaseMs * (2 ** (transientFailures - 1)));
+    nextRetryAt = now() + delayMs;
+    retryTimer = scheduleTimer(() => {
+      retryTimer = null;
+      nextRetryAt = 0;
+      const currentCreds = readCredentials();
+      if (!currentCreds) return;
+      syncCredentialsChange(currentCreds, { emit: true });
+      if (needsReauth) return;
+      const currentFp = credentialsFingerprint(currentCreds);
+      if (failedFingerprint && currentFp !== failedFingerprint && !isTokenExpired(currentCreds, PROACTIVE_REFRESH_BUFFER_MS)) {
+        transientFailures = 0;
+        lastError = null;
+        emitChange();
+        return;
+      }
+      return refreshToken({ force, reason: 'retry', bufferMs: PROACTIVE_REFRESH_BUFFER_MS }).catch(() => {});
+    }, delayMs);
+    return delayMs;
+  }
+
+  /**
+   * Comprueba si oauth_creds.json cambió tras una marca permanente de reauth y limpia el estado
+   * automáticamente para recuperar la sesión sin intervención manual.
+   */
+  function syncCredentialsChange(creds = readCredentials(), { emit = true } = {}) {
+    if (!needsReauth) return false;
+    const hasCreds = !!(creds && (creds.access_token || creds.refresh_token));
+    if (!hasCreds) return false;
+
+    const currentFp = credentialsFingerprint(creds);
+    const currentRtHash = hashSecret(creds.refresh_token);
+    const expired = isTokenExpired(creds, 0);
+
+    let recovered = false;
+    if (rejectedFingerprint === null) {
+      recovered = !!(creds.refresh_token || !expired);
+    } else if (currentFp !== rejectedFingerprint) {
+      if (rejectedRefreshTokenHash === null) {
+        recovered = !!(creds.refresh_token || !expired);
+      } else if (currentRtHash && currentRtHash !== rejectedRefreshTokenHash) {
+        recovered = true;
+      } else if (!expired) {
+        recovered = true;
+      }
+    } else if (!expired && reauthMarkedAt > 0) {
+      try {
+        const mtimeMs = fs.statSync(paths().oauthCreds).mtimeMs;
+        if (mtimeMs > reauthMarkedAt) recovered = true;
+      } catch {}
+    }
+
+    if (!recovered) return false;
+
+    needsReauth = false;
+    reauthMarkedAt = 0;
+    rejectedFingerprint = null;
+    rejectedRefreshTokenHash = null;
+    notice = null;
+    lastError = null;
+    clearTransientRetry({ resetCount: true });
+    if (emit && !emitting) emitChange();
+    return true;
+  }
+
   function getState() {
     const creds = readCredentials();
+    syncCredentialsChange(creds, { emit: !emitting });
     const hasCreds = !!(creds && (creds.access_token || creds.refresh_token));
     const expiresAt = Number.isFinite(Number(creds?.expiry_date)) && Number(creds.expiry_date) > 0
       ? Number(creds.expiry_date)
       : null;
     const expired = hasCreds ? isTokenExpired(creds, 0) : false;
-    // Si el admin renovó las credenciales manualmente por CLI, limpiar el aviso obsoleto
-    if (needsReauth && hasCreds && !expired && reauthMarkedAt > 0) {
-      try {
-        const mtimeMs = fs.statSync(paths().oauthCreds).mtimeMs;
-        if (mtimeMs > reauthMarkedAt) {
-          needsReauth = false;
-          reauthMarkedAt = 0;
-          notice = null;
-          lastError = null;
-        }
-      } catch {}
-    }
     const account = hasCreds ? readConnectedAccount(creds) : null;
     return {
       loggedIn: hasCreds && !needsReauth,
@@ -413,9 +556,15 @@ export function createGeminiAuthManager({
   }
 
   function emitChange() {
-    const snapshot = getState();
-    for (const listener of listeners) {
-      try { listener(snapshot); } catch {}
+    if (emitting) return;
+    emitting = true;
+    try {
+      const snapshot = getState();
+      for (const listener of listeners) {
+        try { listener(snapshot); } catch {}
+      }
+    } finally {
+      emitting = false;
     }
   }
 
@@ -424,9 +573,12 @@ export function createGeminiAuthManager({
     return () => listeners.delete(listener);
   }
 
-  function markReauthRequired(detail, { reason = 'reauth_required' } = {}) {
+  function markReauthRequired(detail, { reason = 'reauth_required', creds = readCredentials() } = {}) {
+    clearTransientRetry({ resetCount: true });
     needsReauth = true;
     reauthMarkedAt = now();
+    rejectedFingerprint = credentialsFingerprint(creds);
+    rejectedRefreshTokenHash = hashSecret(creds?.refresh_token);
     lastError = detail || 'Sesión de Gemini caducada o revocada';
     notice = `La sesión de Gemini no se pudo renovar automáticamente${detail ? ` (${detail})` : ''}. Usa «Cambiar cuenta de Gemini» en Clave y modo → Herramientas del servidor para iniciar sesión de nuevo.`;
     emitChange();
@@ -490,6 +642,10 @@ export function createGeminiAuthManager({
     if (!res.ok || !payload.access_token) {
       const errCode = String(payload.error || '').toLowerCase();
       const errDesc = payload.error_description || payload.error || `HTTP ${res.status}`;
+      // Si el cliente OAuth cambió tras actualizar Gemini CLI, invalidar caché para permitir respaldo
+      if ((errCode === 'invalid_client' || errCode === 'unauthorized_client') && !getClientConfig) {
+        cachedClientConfig = null;
+      }
       const isPermanent = PERMANENT_OAUTH_ERRORS.has(errCode) || (res.status === 400 && /invalid_grant|expired|revoked/i.test(String(errDesc)));
       return {
         attempted: true,
@@ -533,11 +689,15 @@ export function createGeminiAuthManager({
       }
       return { ok: true, method: 'cli', credentials: updated };
     }
-    const authFailed = isGeminiAuthError({ exitCode: res.exitCode, stderr: res.stderr });
+    const permanentAuthFailure = isPermanentCliAuthError({
+      exitCode: res.exitCode,
+      stderr: res.stderr,
+      timedOut: Boolean(res.timedOut)
+    });
     return {
       ok: false,
-      permanent: authFailed,
-      error: authFailed
+      permanent: permanentAuthFailure,
+      error: permanentAuthFailure
         ? 'Gemini CLI requiere autorización manual'
         : (res.stderr || `Gemini CLI finalizó con código ${res.exitCode}`).split('\n').slice(-2).join(' ').trim()
     };
@@ -545,11 +705,18 @@ export function createGeminiAuthManager({
 
   async function doRefresh({ force = false, reason = 'manual', bufferMs = PROACTIVE_REFRESH_BUFFER_MS } = {}) {
     const creds = readCredentials();
+    syncCredentialsChange(creds, { emit: true });
+
     if (!creds || (!creds.access_token && !creds.refresh_token)) {
       if (reason === 'on_error' || reason === 'manual') {
-        return markReauthRequired('no hay credenciales de Google guardadas', { reason: 'no_credentials' });
+        return markReauthRequired('no hay credenciales de Google guardadas', { reason: 'no_credentials', creds: null });
       }
       return { ok: false, refreshed: false, reauthRequired: false, reason: 'no_credentials', message: 'Gemini no está conectado.' };
+    }
+
+    // No martillear a Google en cada tick con un refresh_token ya rechazado definitivamente
+    if (needsReauth && reason !== 'manual') {
+      return { ok: false, refreshed: false, reauthRequired: true, reason: 'reauth_required', message: notice };
     }
 
     if (!force && !needsReauth && !isTokenExpired(creds, bufferMs)) {
@@ -568,9 +735,10 @@ export function createGeminiAuthManager({
     }
 
     if (!creds.refresh_token) {
-      return markReauthRequired('falta el refresh_token de Google', { reason: 'missing_refresh_token' });
+      return markReauthRequired('falta el refresh_token de Google', { reason: 'missing_refresh_token', creds });
     }
 
+    clearTransientRetry({ resetCount: false });
     refreshing = true;
     emitChange();
 
@@ -578,7 +746,11 @@ export function createGeminiAuthManager({
       const previousExpiry = Number(creds.expiry_date || 0);
       const direct = await refreshViaRefreshToken(creds);
       if (direct.ok) {
+        clearTransientRetry({ resetCount: true });
         needsReauth = false;
+        reauthMarkedAt = 0;
+        rejectedFingerprint = null;
+        rejectedRefreshTokenHash = null;
         notice = null;
         lastError = null;
         lastRefreshAt = now();
@@ -587,13 +759,20 @@ export function createGeminiAuthManager({
       }
 
       if (direct.permanent) {
-        return markReauthRequired(direct.code === 'invalid_grant' ? 'token revocado o caducado (invalid_grant)' : direct.error, { reason: direct.code || 'invalid_grant' });
+        return markReauthRequired(
+          direct.code === 'invalid_grant' ? 'token revocado o caducado (invalid_grant)' : direct.error,
+          { reason: direct.code || 'invalid_grant', creds }
+        );
       }
 
       // Respaldo con Gemini CLI si el refresco HTTP directo no se pudo intentar o falló de forma no permanente
       const cli = await refreshViaCliFallback(previousExpiry);
       if (cli.ok) {
+        clearTransientRetry({ resetCount: true });
         needsReauth = false;
+        reauthMarkedAt = 0;
+        rejectedFingerprint = null;
+        rejectedRefreshTokenHash = null;
         notice = null;
         lastError = null;
         lastRefreshAt = now();
@@ -602,16 +781,26 @@ export function createGeminiAuthManager({
       }
 
       if (cli.permanent) {
-        return markReauthRequired(cli.error, { reason: 'cli_auth_required' });
+        return markReauthRequired(cli.error, { reason: 'cli_auth_required', creds });
       }
 
+      // Fallo transitorio (red, 5xx, timeout o CLI sin rechazo OAuth definitivo):
+      // nunca pedir reconexión manual; reintentar con backoff exponencial acotado.
       const detail = direct.error || cli.error || 'error temporal de conexión';
       lastError = detail;
-      if (reason === 'on_error') {
-        return markReauthRequired(detail, { reason: 'refresh_failed' });
-      }
+      const retryInMs = scheduleTransientRetry({
+        force: force || reason === 'on_error',
+        failedFingerprint: credentialsFingerprint(creds)
+      });
       emitChange();
-      return { ok: false, refreshed: false, reauthRequired: false, reason: 'transient_error', message: detail };
+      return {
+        ok: false,
+        refreshed: false,
+        reauthRequired: false,
+        reason: 'transient_error',
+        retryInMs,
+        message: `Error temporal al renovar la sesión de Gemini (${detail}). Se reintentará automáticamente.`
+      };
     } finally {
       refreshing = false;
       emitChange();
@@ -633,8 +822,13 @@ export function createGeminiAuthManager({
     const { oauthCreds } = paths();
     try { fs.rmSync(oauthCreds, { force: true }); } catch {}
     try { clearGoogleAccountActive(); } catch {}
+    clearTransientRetry({ resetCount: true });
     pendingFlow = null;
     needsReauth = false;
+    reauthMarkedAt = 0;
+    rejectedFingerprint = null;
+    rejectedRefreshTokenHash = null;
+    lastWrittenFingerprint = null;
     notice = null;
     lastError = null;
     emitChange();
@@ -643,20 +837,14 @@ export function createGeminiAuthManager({
 
   /**
    * Inicia el flujo de administrador «Cambiar cuenta de Gemini»:
-   * 1) Cierra sesión de la cuenta actual de Google (limpia las credenciales en caché del CLI).
-   * 2) Genera URL de autorización Google OAuth (PKCE S256 + select_account consent) para que el admin
-   *    complete el inicio de sesión en su navegador y pegue el código de autorización.
+   * Conserva intacta la sesión actual mientras el admin completa el inicio de sesión en Google
+   * (si se cancela, caduca o falla el código, la cuenta previa sigue funcionando sin cortes).
+   * Genera URL de autorización Google OAuth (PKCE S256 + select_account consent).
    */
-  function startAccountSwitch({ clearCurrent = true } = {}) {
+  function startAccountSwitch(_options = {}) {
     const config = resolveClientConfig();
     if (!config?.clientId || !config?.clientSecret) {
       throw new Error('No se encontró la configuración OAuth de Gemini CLI. Instala o actualiza Gemini CLI en Herramientas del servidor.');
-    }
-
-    if (clearCurrent) {
-      const { oauthCreds } = paths();
-      try { fs.rmSync(oauthCreds, { force: true }); } catch {}
-      try { clearGoogleAccountActive(); } catch {}
     }
 
     const codeVerifier = base64Url(crypto.randomBytes(32));
@@ -691,9 +879,6 @@ export function createGeminiAuthManager({
       error: null
     };
 
-    needsReauth = false;
-    notice = null;
-    lastError = null;
     emitChange();
 
     return {
@@ -775,6 +960,16 @@ export function createGeminiAuthManager({
       throw new Error(flow.error);
     }
 
+    const existingCreds = readCredentials();
+    syncCredentialsChange(existingCreds, { emit: false });
+    const hasWorkingRefreshToken = !!(existingCreds?.refresh_token && !needsReauth);
+    if (!payload.refresh_token && hasWorkingRefreshToken) {
+      flow.status = 'pending';
+      flow.error = 'Google no devolvió un refresh_token (necesario para mantener la sesión activa). Se ha conservado tu sesión actual; revoca el acceso previo en tu cuenta de Google o vuelve a aceptar los permisos e inténtalo de nuevo.';
+      emitChange();
+      throw new Error(flow.error);
+    }
+
     const expiresIn = Number(payload.expires_in);
     const saved = writeCredentials({
       access_token: payload.access_token,
@@ -791,10 +986,15 @@ export function createGeminiAuthManager({
     if (!account) {
       account = decodeJwtEmail(saved.id_token);
       if (account) writeGoogleAccount(account);
+      else clearGoogleAccountActive();
     }
 
+    clearTransientRetry({ resetCount: true });
     pendingFlow = null;
     needsReauth = false;
+    reauthMarkedAt = 0;
+    rejectedFingerprint = null;
+    rejectedRefreshTokenHash = null;
     notice = null;
     lastError = null;
     lastRefreshAt = now();
@@ -816,11 +1016,47 @@ export function createGeminiAuthManager({
     return { ok: true, auth: getState() };
   }
 
+  function ensureCredsWatcher() {
+    if (credsWatcher || !monitorActive) return;
+    const { dir } = paths();
+    if (!fs.existsSync(dir)) return;
+    try {
+      credsWatcher = fs.watch(dir, (_eventType, filename) => {
+        if (filename && filename !== 'oauth_creds.json') return;
+        if (watchDebounceTimer) clearScheduledTimer(watchDebounceTimer);
+        watchDebounceTimer = scheduleTimer(() => {
+          watchDebounceTimer = null;
+          if (!monitorActive) return;
+          const creds = readCredentials();
+          const fp = credentialsFingerprint(creds);
+          if (fp && fp === lastWrittenFingerprint) return;
+          const recovered = syncCredentialsChange(creds, { emit: true });
+          if (creds && (recovered || isTokenExpired(creds, PROACTIVE_REFRESH_BUFFER_MS))) {
+            refreshToken({ force: false, reason: 'creds_changed', bufferMs: PROACTIVE_REFRESH_BUFFER_MS }).catch(() => {});
+          }
+        }, watchDebounceMs);
+      });
+      credsWatcher.on('error', () => {
+        try { credsWatcher?.close(); } catch {}
+        credsWatcher = null;
+      });
+      credsWatcher.unref?.();
+    } catch {
+      credsWatcher = null;
+    }
+  }
+
   function startMonitor({ intervalMs = DEFAULT_MONITOR_INTERVAL_MS, initialDelayMs = INITIAL_MONITOR_DELAY_MS } = {}) {
     stopMonitor();
+    monitorActive = true;
+    ensureCredsWatcher();
     const tick = () => {
+      ensureCredsWatcher();
       const creds = readCredentials();
       if (!creds) return;
+      syncCredentialsChange(creds, { emit: true });
+      if (needsReauth) return;
+      if (nextRetryAt > now()) return;
       refreshToken({ force: false, reason: 'periodic', bufferMs: PROACTIVE_REFRESH_BUFFER_MS }).catch(() => {});
     };
     if (initialDelayMs >= 0) {
@@ -832,6 +1068,7 @@ export function createGeminiAuthManager({
   }
 
   function stopMonitor() {
+    monitorActive = false;
     if (initialTimer) {
       clearTimeout(initialTimer);
       initialTimer = null;
@@ -840,6 +1077,15 @@ export function createGeminiAuthManager({
       clearInterval(monitorTimer);
       monitorTimer = null;
     }
+    if (watchDebounceTimer) {
+      clearScheduledTimer(watchDebounceTimer);
+      watchDebounceTimer = null;
+    }
+    if (credsWatcher) {
+      try { credsWatcher.close(); } catch {}
+      credsWatcher = null;
+    }
+    clearTransientRetry({ resetCount: false });
   }
 
   return {

@@ -213,13 +213,11 @@ export function createGeminiAuthUI({
   async function startSwitch() {
     if (busy || !isAdmin()) return;
     busy = true;
-    setStatusMessage('Cerrando la cuenta anterior y preparando el enlace de Google…');
+    setStatusMessage('Preparando el enlace de Google… Tu sesión actual sigue activa.');
     renderPanel();
     try {
       const res = await authFetch('/api/providers/gemini/auth/switch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clearCurrent: true })
+        method: 'POST'
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
@@ -230,7 +228,7 @@ export function createGeminiAuthUI({
       const codeInput = el('gemini-login-code-input');
       if (codeInput) codeInput.value = '';
       setStatusMessage('Abre el enlace de Google con tu nueva cuenta y pega aquí el código de autorización.');
-      showToast('Sesión anterior cerrada. Abre el enlace de Google para conectar la nueva cuenta.');
+      showToast('Abre el enlace de Google para conectar la nueva cuenta. La actual sigue activa hasta entonces.');
     } catch (err) {
       setStatusMessage(err.message || 'No se pudo iniciar el cambio de cuenta.', { isError: true });
     } finally {
