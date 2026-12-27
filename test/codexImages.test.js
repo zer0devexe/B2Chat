@@ -55,6 +55,12 @@ test('las imágenes generadas por Codex llegan al chat', { skip: process.platfor
     return { text: result.text, args: JSON.parse(await fs.readFile(path.join(dir, 'args.json'), 'utf8')) };
   };
 
+  await t.test('solo el administrador usa las aplicaciones conectadas a la cuenta', async () => {
+    assert.ok(!(await run('nada')).args.includes('features.apps=false'));
+    const { args } = await run('nada', { owner: 'betita', restricted: true });
+    assert.equal(args[args.indexOf('features.apps=false') - 1], '-c');
+  });
+
   await t.test('copia la imagen a la carpeta de trabajo y la muestra', async () => {
     const { text } = await run('primera');
     assert.equal(text, 'Aquí la tienes.\n\n![Imagen generada](imagen-exec-primera.png)');

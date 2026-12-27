@@ -95,6 +95,8 @@ export function executeCodexTask({
     // retomarla, el sandbox no arrancaba (bwrap: Can't bind mount): se vacía la lista guardada.
     if (!hasOwnWritableRoots()) args.push('-c', 'sandbox_workspace_write.writable_roots=[]');
   }
+  // Las aplicaciones conectadas a la cuenta de ChatGPT (Google Drive, correo…) son del administrador
+  if (restricted) args.push('-c', 'features.apps=false');
   const env = withPython({ ...process.env });
   if (permissionBridge?.secrets) {
     env.BLUECHAT_PERMISSION_URL = permissionBridge.url;

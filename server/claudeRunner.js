@@ -482,6 +482,9 @@ function runClaudeTask(options, retried) {
     if (permissionBridge.actionUrl) args.push('--allowedTools', 'mcp__bluechat__create_project');
   }
 
+  // El Google Drive conectado a la cuenta de Claude es del administrador
+  if (sandboxDir) args.push('--disallowedTools', 'mcp__claude_ai_Google_Drive');
+
   // Set model using valid Claude Code CLI alias
   const cliModel = mapModelToCli(model);
   args.push('--model', cliModel);
