@@ -1,9 +1,11 @@
-import { spawn, exec, execSync } from 'child_process';
+import { randomUUID } from 'node:crypto';
+import { spawn, execSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import { DATA_DIR } from './paths.js';
+import { runCli } from './runCli.js';
 import { toolBinary } from './toolsManager.js';
 import { withPython } from './pythonShim.js';
 import { needsTextExtraction, extractText } from './attachmentText.js';
@@ -231,6 +233,7 @@ export function parseClaudeAuthStatus(stdout) {
 }
 
 let lastHostAuth = null;
+let hostAuthCheck = null;
 
 // Estado de la cuenta de Claude. Sin bloquear el servidor mientras contesta el CLI
 export async function getClaudeAuthStatus(clientApiKey = null) {
@@ -262,12 +265,10 @@ export async function getClaudeAuthStatus(clientApiKey = null) {
     }
 
     const ownKey = !!String(clientApiKey || '').trim();
-    const { stdout, error } = await new Promise((resolve) => {
-      const child = exec(`"${getClaudeBinary()}" auth status`, {
-        encoding: 'utf-8', cwd: projectRoot, env, timeout: 10000, windowsHide: true
-      }, (error, stdout) => resolve({ error, stdout }));
-      child.stdin?.end();
-    });
+    const check = () => runCli(getClaudeBinary(), ['auth', 'status'], { cwd: projectRoot, env, timeout: 10000 });
+    // Muchas cargas de la página a la vez comparten una sola consulta de la cuenta del servidor
+    if (!ownKey) hostAuthCheck ||= check().finally(() => { hostAuthCheck = null; });
+    const { stdout, error } = await (ownKey ? check() : hostAuthCheck);
     const status = parseClaudeAuthStatus(stdout);
     if (status) {
       if (!ownKey) lastHostAuth = status;
@@ -354,7 +355,7 @@ export function executeTask(options) {
       ...(result.canceled ? { message: 'Tarea cancelada.' } : renewalFailure(result))
     });
   });
-  return { taskId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sessionId };
+  return { taskId: randomUUID(), sessionId };
 }
 
 // Mientras se renueva, el hueco del usuario sigue ocupado (y se puede cancelar)
@@ -430,7 +431,7 @@ function runClaudeTask(options, retried) {
     cleanEnv.MCP_TOOL_TIMEOUT = String(15 * 60 * 1000);
   }
 
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
 
   if (sandboxDir) fs.mkdirSync(sandboxDir, { recursive: true });
   const targetDir = workspace && fs.existsSync(workspace) ? workspace : (sandboxDir || projectRoot);

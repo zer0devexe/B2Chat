@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { trackAgyImages, openLinkStart } from './generatedImages.js';
 import { withPython } from './pythonShim.js';
 import { retryWhileTemporary } from './authWait.js';
@@ -161,7 +162,7 @@ export function executeAgyTask({
   if (sessionId) args.push('--conversation', sessionId);
   if (SKIP_PERMISSION_MODES.has(permissionMode) && !restricted) args.push('--dangerously-skip-permissions');
 
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
 
   let capturedSessionId = sessionId || null;

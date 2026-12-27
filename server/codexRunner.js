@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -112,7 +113,7 @@ export function executeCodexTask({
   if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
   // Los adjuntos no necesitan --add-dir: el sandbox ya deja leerlos en la carpeta temporal
   // El prompt va por stdin ('-'): sin límites de longitud ni problemas de comillas
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   const task = {
     child: null,
     get pid() { return this.child?.pid; },

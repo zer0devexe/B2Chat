@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { activeProcesses, releaseProcess } from './claudeRunner.js';
 
 // Modelos locales servidos por Ollama en el propio servidor (sin cuenta ni suscripción)
@@ -44,7 +45,7 @@ export function executeOllamaTask({ prompt, owner, model, attachments, onEvent, 
     .filter(a => (/^image\//.test(a.type || a.mimeType || '') || /\.(png|jpe?g|webp)$/i.test(a.name || '')) && (a.data || a.base64))
     .map(a => String(a.data || a.base64).replace(/^data:[^,]*,/, ''));
 
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: def.id, timestamp: Date.now() });
 
   let text = '';

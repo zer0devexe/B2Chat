@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { retryWhileTemporary } from './authWait.js';
 import { spawn } from 'child_process';
 import path from 'path';
@@ -95,7 +96,7 @@ export function executeGeminiTask({
   // El prompt va por stdin: -p '' activa el modo sin terminal y Gemini le añade lo que llega por stdin
   args.push('-p', '');
 
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
 
   let capturedSessionId = sessionId || null;

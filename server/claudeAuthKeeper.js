@@ -14,8 +14,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { exec } from 'child_process';
 import { retryWhileTemporary } from './authWait.js';
+import { runCli } from './runCli.js';
 import { toolBinary } from './toolsManager.js';
 import { DATA_DIR } from './paths.js';
 
@@ -201,15 +201,9 @@ function unrenewableReason(state) {
 }
 
 function runClaude(args) {
-  return new Promise((resolve) => {
-    const env = { ...process.env };
-    delete env.ANTHROPIC_API_KEY; // se renueva la sesión OAuth, no se comprueba una clave
-    const command = [`"${toolBinary('claude')}"`, ...args].join(' ');
-    const child = exec(command, { cwd: os.homedir(), env, timeout: RENEW_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') });
-    });
-    child.stdin?.end();
-  });
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY; // se renueva la sesión OAuth, no se comprueba una clave
+  return runCli(toolBinary('claude'), args, { cwd: os.homedir(), env, timeout: RENEW_TIMEOUT_MS });
 }
 
 // Comando local del CLI que consulta la cuenta (y por eso renueva el token) sin llamar a ningún modelo.
@@ -218,7 +212,7 @@ function refreshLogin() {
   const settings = path.join(DATA_DIR, '.tmp', 'claude-renew-settings.json');
   fs.mkdirSync(path.dirname(settings), { recursive: true });
   fs.writeFileSync(settings, JSON.stringify({ disableAllHooks: true }));
-  return runClaude(['-p', '/usage', '--no-session-persistence', '--strict-mcp-config', '--settings', `"${settings}"`]);
+  return runClaude(['-p', '/usage', '--no-session-persistence', '--strict-mcp-config', '--settings', settings]);
 }
 
 async function readAuthStatus() {
