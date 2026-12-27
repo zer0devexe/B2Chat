@@ -28,6 +28,7 @@ import { getPushPublicKey, addSubscription, removeSubscription, forgetUserPush, 
 import connectRouter from './connect.js';
 import { isRestricted, isPathAllowed, isModeAllowed, toolPathViolation } from './accessPolicy.js';
 import { ensureSandboxDir } from './sandbox.js';
+import { internalSocket } from './jail.js';
 import { DATA_DIR } from './paths.js';
 import { getGitChanges, getGitSummary } from './gitInfo.js';
 
@@ -81,7 +82,7 @@ import {
 } from './modelsManager.js';
 
 import { refreshPricing, getPricingInfo } from './pricingManager.js';
-import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated, refreshProviderCatalogs } from './providers.js';
+import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshCodexLogin, onCodexLoginChange, onAgyAuthChange, startAgyAuthMonitor, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated, refreshProviderCatalogs } from './providers.js';
 import { codexReconnectRequired, ensureCodexAuth, onCodexReconnectChanged, startCodexAuthChecks } from './codexAuth.js';
 import {
   getGeminiAuthState,
@@ -216,10 +217,12 @@ assignLegacyOwner(getAdminUsername());
 // porque el input de una herramienta (p. ej. Write) puede superar su límite de tamaño.
 // --------------------------------------------------------------------------
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+// Con HOST en otra IP de la máquina, las tareas llaman desde esa misma IP
+const fromThisServer = (req) => req.viaSocket || LOOPBACK.has(req.socket.remoteAddress) || req.socket.remoteAddress === HOST;
 
 app.post('/internal/permission', express.json({ limit: '20mb' }), async (req, res) => {
   const secret = req.headers['x-bluechat-secret'];
-  if (!LOOPBACK.has(req.socket.remoteAddress) || typeof secret !== 'string') {
+  if (!fromThisServer(req) || typeof secret !== 'string') {
     return res.status(403).json({ behavior: 'deny', message: 'No autorizado' });
   }
   const decision = await requestPermission(secret, req.body || {});
@@ -229,7 +232,7 @@ app.post('/internal/permission', express.json({ limit: '20mb' }), async (req, re
 // Herramientas de BlueChat que usa el modelo desde el mismo servidor MCP (p. ej. crear un proyecto)
 app.post('/internal/action', express.json({ limit: '1mb' }), async (req, res) => {
   const secret = req.headers['x-bluechat-secret'];
-  if (!LOOPBACK.has(req.socket.remoteAddress) || typeof secret !== 'string') {
+  if (!fromThisServer(req) || typeof secret !== 'string') {
     return res.status(403).json({ ok: false, error: 'No autorizado' });
   }
   res.json(await runTaskAction(secret, String(req.body?.action || ''), req.body?.args));
@@ -373,6 +376,9 @@ function broadcastGeminiAuth() {
 }
 
 onGeminiAuthChange(() => broadcastGeminiAuth());
+onAgyAuthChange(() => broadcastGeminiAuth());
+// El mismo mensaje lleva el estado de todos los proveedores
+onCodexLoginChange(() => broadcastGeminiAuth());
 
 setPermissionNotifier((username, data) => {
   sendToUser(username, data);
@@ -600,10 +606,11 @@ app.delete('/api/users/:username', requireAuth, requireAdmin, (req, res) => {
 // Application Endpoints (Protected by Auth)
 // --------------------------------------------------------------------------
 app.get('/api/status', requireAuth, async (req, res) => {
-  await Promise.all([waitForCodexCatalog(), refreshAgyAuth(), refreshAgyCatalog()]);
   const clientKey = req.headers['x-claude-api-key'] || req.query.apiKey || null;
   const appMode = getAppMode();
-  const auth = getClaudeAuthStatus(clientKey);
+  const [auth] = await Promise.all([
+    getClaudeAuthStatus(clientKey), refreshCodexLogin(), waitForCodexCatalog(), refreshAgyAuth(), refreshAgyCatalog()
+  ]);
   // Aviso si la sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola
   const renewal = getClaudeAuthNotice();
   res.json({
@@ -646,6 +653,7 @@ app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
   invalidateProvidersStatus();
   await Promise.all([
     refreshAgyAuth({ force: true }),
+    refreshCodexLogin(),
     refreshAgyCatalog(),
     ensureCodexAuth({ manual: true }),
     refreshGeminiOAuthToken({ force: false, reason: 'manual_status' }).catch(() => null)
@@ -743,8 +751,7 @@ app.post('/api/providers/gemini/auth/logout', requireAuth, requireAdmin, (_req, 
 
 app.post('/api/providers/gemini/auth/switch', requireAuth, requireAdmin, (req, res) => {
   try {
-    const clearCurrent = req.body?.clearCurrent !== false;
-    const flow = startGeminiAccountSwitch({ clearCurrent });
+    const flow = startGeminiAccountSwitch();
     invalidateProvidersStatus();
     res.json({
       success: true,
@@ -983,6 +990,9 @@ const CHAT_IMAGE_TYPES = {
 const CHAT_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 // Para que el chat muestre la imagen en vez de solo nombrar el archivo
 const CHAT_IMAGE_HINT = 'Cuando crees o generes una imagen (png, jpg, gif, webp o svg), guárdala en la carpeta de trabajo y muéstrala en tu respuesta con la sintaxis Markdown ![descripción](ruta/de/la/imagen.png), usando la ruta del archivo (sin espacios en el nombre). Así el usuario la ve directamente en el chat sin tener que abrir archivos.';
+
+// Un comando con un archivo entero dentro (p. ej. una imagen en base64) no cabe y falla
+const LONG_COMMAND_HINT = 'No metas archivos enteros ni datos largos dentro de un comando de terminal: escribe el contenido o el script en un archivo con la herramienta Write y ejecútalo.';
 
 app.get('/api/files/image', requireAuth, (req, res) => {
   const requested = String(req.query.path || '');
@@ -1343,7 +1353,12 @@ function startTurn(user, params) {
     chatId: currentSession.id,
     secretRoot: sandboxDir || os.tmpdir(),
     check: (tool, input) => toolPathViolation(user, tool, input, targetWs),
-    auto: (tool, input) => movedTo && ['acceptEdits', 'auto'].includes(mode) && isProjectEdit(tool, input, movedTo) ? { behavior: 'allow' } : null,
+    auto: (tool, input) => {
+      if (!['acceptEdits', 'auto'].includes(mode)) return null;
+      // Usuario aislado: el sandbox ya limita lo que se puede tocar, así que no se le pregunta por cada comando
+      if (sandboxDir) return { behavior: 'allow' };
+      return movedTo && isProjectEdit(tool, input, movedTo) ? { behavior: 'allow' } : null;
+    },
     actions: currentSession.incognito ? null : {
       create_project: (args) => {
         const project = createProject(user, args);
@@ -1546,7 +1561,7 @@ function startTurn(user, params) {
       attachments: attachmentList,
       effort: effort || null,
       outputStyle: outputStyle || null,
-      customInstructions: [CHAT_IMAGE_HINT, provider === 'claude' ? 'Si necesitas una contraseña, token, clave API u otro secreto, llama a request_secret. Usa el archivo temporal devuelto sin mostrar ni leer su contenido en el chat. No solicites secretos por mensaje.' : '', canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
+      customInstructions: [CHAT_IMAGE_HINT, LONG_COMMAND_HINT, provider === 'claude' ? 'Si necesitas una contraseña, token, clave API u otro secreto, llama a request_secret. Usa el archivo temporal devuelto sin mostrar ni leer su contenido en el chat. No solicites secretos por mensaje.' : '', canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
         .filter(Boolean).join('\n\n') || null,
       onEvent: (event) => {
         // Id de la sesión del proveedor, por si el servidor se apaga antes de terminar
@@ -1650,6 +1665,8 @@ wss.on('connection', (ws) => {
   ws.authToken = null;
   ws.username = null;
   ws.visible = true;
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
 
   ws.on('message', (message) => {
     try {
@@ -1669,6 +1686,7 @@ wss.on('connection', (ws) => {
             isTaskActive: isTaskActive(authUser.username),
             user: userInfo(authUser),
             codexReconnectRequired: codexReconnectRequired(),
+            claudeNotice: getClaudeAuthNotice(),
             // Peticiones de permiso que siguen esperando (p. ej. tras perder la conexión en el móvil)
             pendingPermissions: listPendingFor(authUser.username),
             // Respuesta que sigue generándose aunque se cerrara la web
@@ -1714,6 +1732,21 @@ wss.on('connection', (ws) => {
   });
 });
 
+// Conexiones muertas sin aviso (cambio de wifi a datos, túnel caído): se cierran las que no contestan.
+// El navegador no ve los ping del protocolo, así que la web recibe además su propio latido.
+const WS_HEARTBEAT_MS = 25 * 1000;
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+    if (ws.isAuthenticated && ws.readyState === WebSocket.OPEN) ws.send('{"type":"heartbeat"}');
+  }
+}, WS_HEARTBEAT_MS).unref();
+
 // Helper to get local network IPv4 addresses
 function getLocalIps() {
   const nets = os.networkInterfaces();
@@ -1738,12 +1771,27 @@ function getLocalIps() {
 const MODELS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).unref();
 
-server.listen(PORT, HOST, () => {
+// Las tareas de usuarios aislados no llegan a los puertos del servidor (jailRun.js): piden permisos por este enchufe,
+// que solo atiende las rutas internas
+if (process.platform === 'linux') {
+  fs.mkdirSync(path.dirname(internalSocket), { recursive: true });
+  fs.rmSync(internalSocket, { force: true });
+  http.createServer((req, res) => {
+    if (!req.url.startsWith('/internal/')) return res.writeHead(404).end();
+    req.viaSocket = true;
+    app(req, res);
+  }).on('error', err => console.error('[jaula] Sin canal interno:', err.message))
+    .listen(internalSocket, () => fs.chmodSync(internalSocket, 0o600));
+}
+
+server.listen(PORT, HOST, async () => {
   runModelsSync(null, 'arranque');
   // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
   startClaudeAuthKeeper();
   startCodexAuthChecks();
   startGeminiAuthMonitor();
+  startAgyAuthMonitor();
+  refreshCodexLogin();
   // Codex, Gemini CLI y Claude Code instalados desde la app: al día con npm (BLUECHAT_TOOLS_AUTO_UPDATE=0 lo desactiva)
   startToolsAutoUpdate();
 
@@ -1753,7 +1801,7 @@ server.listen(PORT, HOST, () => {
 
   let authSummary = 'Consultando...';
   try {
-    const auth = getClaudeAuthStatus();
+    const auth = await getClaudeAuthStatus();
     const renewal = getClaudeAuthNotice();
     if (renewal) {
       authSummary = `⚠️ Sesión caducada sin renovar (Ejecuta: pnpm auth:login)`;

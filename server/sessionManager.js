@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -80,7 +81,7 @@ export function getSession(id, owner) {
 }
 
 export function createSession(title = 'Nueva conversación', workspace = '', { incognito = false, owner } = {}) {
-  const id = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  const id = 'sess_' + Date.now() + '_' + randomBytes(6).toString('hex');
   const now = Date.now();
   const newSession = {
     id,

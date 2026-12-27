@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { retryWhileTemporary } from './authWait.js';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -63,6 +65,8 @@ export function executeGeminiTask({
   onEvent,
   onDone,
   onError,
+  authWaitMs,
+  authRetryMs,
   _deps = {}
 }) {
   if (activeProcesses.has(owner)) {
@@ -92,7 +96,7 @@ export function executeGeminiTask({
   // El prompt va por stdin: -p '' activa el modo sin terminal y Gemini le añade lo que llega por stdin
   args.push('-p', '');
 
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   onEvent({ type: 'system_start', taskId, model: model || 'gemini', workspace: targetDir, timestamp: Date.now() });
 
   let capturedSessionId = sessionId || null;
@@ -102,6 +106,17 @@ export function executeGeminiTask({
       canceled = true;
     }
   };
+
+  // Un fallo pasajero de la renovación se espera aquí: la tarea sigue sola en cuanto se recupera
+  const refreshForTask = (reason, wait = true) => retryWhileTemporary(
+    () => refreshAuth({ force: true, reason }),
+    (res) => res?.reason === 'transient_error',
+    {
+      isCanceled: () => canceled || activeProcesses.get(owner) !== pendingHandle,
+      waitMs: wait ? authWaitMs : 0,
+      retryMs: authRetryMs
+    }
+  );
 
   function formatFailureMessage({ code, failure, stderr, refreshMessage }) {
     const combined = `${failure || ''}\n${stderr || ''}`;
@@ -139,44 +154,46 @@ export function executeGeminiTask({
     let settled = false;
 
     let buffer = '';
+    const processLine = (raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      let event;
+      try { event = JSON.parse(line); } catch { return; }
+
+      if (event.type === 'init') {
+        if (event.session_id) capturedSessionId = event.session_id;
+      } else if (event.type === 'message' && event.role === 'assistant' && event.content) {
+        // Texto nuevo tras herramientas: párrafo aparte
+        if (lastWasTool && accumulatedText) {
+          accumulatedText += '\n\n';
+          onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
+        }
+        lastWasTool = false;
+        emittedOutput = true;
+        accumulatedText += event.content;
+        onEvent({ type: 'text_delta', text: event.content, sessionId: capturedSessionId });
+      } else if (event.type === 'tool_use') {
+        lastWasTool = true;
+        emittedOutput = true;
+        const { tool, input } = mapTool(event.tool_name, event.parameters);
+        onEvent({ type: 'tool_use', id: event.tool_id, tool, input, subagent: false, sessionId: capturedSessionId });
+      } else if (event.type === 'tool_result') {
+        const isError = event.status === 'error';
+        const content = isError ? (event.error?.message || event.output || '') : (event.output || '');
+        onEvent({ type: 'tool_result', id: event.tool_id, isError, content: String(content).slice(0, 2000), sessionId: capturedSessionId });
+      } else if (event.type === 'error') {
+        if (event.severity !== 'warning') failure = event.message || 'Error de Gemini';
+      } else if (event.type === 'result') {
+        stats = event.stats || null;
+        if (event.status === 'error') failure = event.error?.message || failure || 'Gemini no pudo completar la tarea';
+      }
+    };
+
     child.stdout.on('data', (data) => {
       buffer += data.toString();
       const lines = buffer.split('\n');
       buffer = lines.pop();
-      for (const raw of lines) {
-        const line = raw.trim();
-        if (!line) continue;
-        let event;
-        try { event = JSON.parse(line); } catch { continue; }
-
-        if (event.type === 'init') {
-          if (event.session_id) capturedSessionId = event.session_id;
-        } else if (event.type === 'message' && event.role === 'assistant' && event.content) {
-          // Texto nuevo tras herramientas: párrafo aparte
-          if (lastWasTool && accumulatedText) {
-            accumulatedText += '\n\n';
-            onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
-          }
-          lastWasTool = false;
-          emittedOutput = true;
-          accumulatedText += event.content;
-          onEvent({ type: 'text_delta', text: event.content, sessionId: capturedSessionId });
-        } else if (event.type === 'tool_use') {
-          lastWasTool = true;
-          emittedOutput = true;
-          const { tool, input } = mapTool(event.tool_name, event.parameters);
-          onEvent({ type: 'tool_use', id: event.tool_id, tool, input, subagent: false, sessionId: capturedSessionId });
-        } else if (event.type === 'tool_result') {
-          const isError = event.status === 'error';
-          const content = isError ? (event.error?.message || event.output || '') : (event.output || '');
-          onEvent({ type: 'tool_result', id: event.tool_id, isError, content: String(content).slice(0, 2000), sessionId: capturedSessionId });
-        } else if (event.type === 'error') {
-          if (event.severity !== 'warning') failure = event.message || 'Error de Gemini';
-        } else if (event.type === 'result') {
-          stats = event.stats || null;
-          if (event.status === 'error') failure = event.error?.message || failure || 'Gemini no pudo completar la tarea';
-        }
-      }
+      for (const raw of lines) processLine(raw);
     });
 
     child.stderr.on('data', (data) => {
@@ -187,6 +204,7 @@ export function executeGeminiTask({
     child.on('close', (code, signal) => {
       if (settled) return;
       settled = true;
+      if (buffer.trim()) processLine(buffer);
 
       if (code === 0 && !failure) {
         releaseProcess(owner, child);
@@ -214,7 +232,7 @@ export function executeGeminiTask({
       if (canRetryAuth) {
         // Mantener reservado el hueco del usuario mientras se renueva el token OAuth
         activeProcesses.set(owner, pendingHandle);
-        Promise.resolve(refreshAuth({ force: true, reason: 'on_error' }))
+        refreshForTask('on_error')
           .then((res) => {
             if (canceled || activeProcesses.get(owner) !== pendingHandle) {
               releaseProcess(owner, pendingHandle);
@@ -272,11 +290,13 @@ export function executeGeminiTask({
     });
   }
 
-  // Comprobación previa: si el token OAuth ya caducó, renovarlo antes del primer intento
+  // Comprobación previa: si el token OAuth ya caducó, está a punto de caducar o está en reauth, renovarlo antes del primer intento
   const authState = !process.env.GEMINI_API_KEY ? getAuthState() : null;
-  if (authState?.hasCredentials && (authState.expired || authState.needsReauth)) {
+  const expiringSoon = Boolean(authState?.expiresAt && authState.expiresAt - Date.now() <= 5 * 60 * 1000);
+  if (authState?.hasCredentials && (authState.expired || expiringSoon || authState.needsReauth)) {
     activeProcesses.set(owner, pendingHandle);
-    Promise.resolve(refreshAuth({ force: true, reason: 'pre_task' }))
+    // Con el token aún vigente no hace falta esperar: la tarea puede empezar ya
+    refreshForTask('pre_task', authState.expired)
       .then((res) => {
         if (canceled || activeProcesses.get(owner) !== pendingHandle) {
           releaseProcess(owner, pendingHandle);

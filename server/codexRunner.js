@@ -1,10 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { fileURLToPath } from 'url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
+import { retryWhileTemporary } from './authWait.js';
+import { codexReconnectRequired, ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
+import { withPython } from './pythonShim.js';
+import { codexJail, jailAvailable, JAIL_MISSING } from './jail.js';
+import { trackCodexImages } from './generatedImages.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -22,15 +28,29 @@ const UNAUTHORIZED = /\b(?:401\s+Unauthorized|(?:HTTP|status(?: code)?)\s*[:=]?\
 const AUTH_FAILURE = /not logged in|login required|invalid_grant|token[_ ](?:expired|revoked|reused|invalidated)|(?:access|refresh)[ _]token[^\n]{0,80}(?:expired|revoked|already used|could not be refreshed)/i;
 const isAuthError = message => UNAUTHORIZED.test(message) || AUTH_FAILURE.test(message);
 const RECONNECT_MESSAGE = 'Reconecta ChatGPT. El administrador debe volver a iniciar sesión desde Cuenta → Clave y modo.';
+const authMessage = () => codexReconnectRequired() ? RECONNECT_MESSAGE
+  : 'No se pudo renovar la sesión de ChatGPT temporalmente. Se reintentará la renovación automáticamente. Vuelve a enviar el mensaje en unos instantes.';
 const THREAD_BUSY = /thread-store conflict|already has an active writer/i;
 const THREAD_BUSY_MESSAGE = 'Codex aún está cerrando esta conversación o la tiene abierta en otra instancia. Espera unos segundos y vuelve a enviar el mensaje.';
 const THREAD_RETRY_DELAYS = [250, 500, 1000, 2000, 4000, 8000];
 // El hueco de usuario se libera al cancelar, pero Codex conserva la escritura hasta cerrar.
 const threadWriters = new Set();
 
+// ¿El administrador ha configurado sus propias carpetas con escritura en config.toml?
+function hasOwnWritableRoots() {
+  try {
+    const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml');
+    return /^\s*(?:sandbox_workspace_write\.)?writable_roots\s*=/m.test(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
  * @param {boolean} [options.restricted] - Usuario con carpetas limitadas: nunca sale del sandbox del workspace
+ * @param {string} [options.sandboxDir] - Carpeta de un usuario aislado: Codex se ejecuta en una jaula que solo ve esa carpeta
+ * @param {number} [options.authWaitMs] - Espera máxima si la sesión no se puede renovar por un fallo pasajero
  */
 export function executeCodexTask({
   prompt,
@@ -39,10 +59,12 @@ export function executeCodexTask({
   owner,
   permissionMode = 'acceptEdits',
   restricted = false,
+  sandboxDir,
   model,
   attachments,
   effort,
   permissionBridge,
+  authWaitMs,
   onEvent,
   onDone,
   onError
@@ -51,8 +73,11 @@ export function executeCodexTask({
     throw new Error('Ya tienes una tarea en ejecución. Cancélala primero.');
   }
 
-  const targetDir = workspace && fs.existsSync(workspace) ? workspace : projectRoot;
-  const temp = writeTempAttachments(attachments);
+  // Sin jaula, una tarea podría leer las sesiones y claves del servidor: mejor no ejecutarla
+  if (sandboxDir && !jailAvailable()) throw new Error(JAIL_MISSING);
+
+  const targetDir = workspace && fs.existsSync(workspace) ? workspace : (sandboxDir || projectRoot);
+  const temp = writeTempAttachments(attachments, sandboxDir ? path.join(sandboxDir, '.adjuntos') : null);
   const images = temp ? temp.files.filter(f => IMAGE_EXT.test(f)) : [];
   const others = temp ? temp.files.filter(f => !IMAGE_EXT.test(f)) : [];
   if (others.length) {
@@ -62,32 +87,42 @@ export function executeCodexTask({
   let sandbox = SANDBOX_MODES[permissionMode] || 'workspace-write';
   if (restricted && sandbox === 'danger-full-access') sandbox = 'workspace-write';
 
+  const jail = sandboxDir
+    ? codexJail({ binary: getCodexBinary(), dir: sandboxDir, workspace: targetDir, readOnly: sandbox === 'read-only' })
+    : null;
   const args = [
     'exec',
     '--json',
     '--skip-git-repo-check',
     '--color', 'never',
     '-C', targetDir,
-    '-s', sandbox,
+    ...(jail ? jail.permissions : ['-s', sandbox]),
     '-c', 'approval_policy="never"'
   ];
-  if (sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true');
-  const env = { ...process.env };
+  if (!jail && sandbox === 'workspace-write') {
+    args.push('-c', 'sandbox_workspace_write.network_access=true');
+    // Codex recuerda en la conversación las carpetas de --add-dir. Las de adjuntos se borran al acabar y, al
+    // retomarla, el sandbox no arrancaba (bwrap: Can't bind mount): se vacía la lista guardada.
+    if (!hasOwnWritableRoots()) args.push('-c', 'sandbox_workspace_write.writable_roots=[]');
+  }
+  // Las aplicaciones conectadas a la cuenta de ChatGPT (Google Drive, correo…) son del administrador
+  if (restricted) args.push('-c', 'features.apps=false');
+  const env = jail ? { ...jail.env } : withPython({ ...process.env });
   if (permissionBridge?.secrets) {
     env.BLUECHAT_PERMISSION_URL = permissionBridge.url;
     env.BLUECHAT_PERMISSION_SECRET = permissionBridge.secret;
     env.BLUECHAT_SECRET_ENABLED = '1';
     args.push('-c', 'mcp_servers.bluechat.command=' + JSON.stringify(process.execPath),
       '-c', 'mcp_servers.bluechat.args=' + JSON.stringify([path.join(projectRoot, 'server', 'permissionMcp.js')]),
-      '-c', 'mcp_servers.bluechat.env_vars=["BLUECHAT_PERMISSION_URL","BLUECHAT_PERMISSION_SECRET","BLUECHAT_SECRET_ENABLED","ELECTRON_RUN_AS_NODE"]',
+      '-c', 'mcp_servers.bluechat.env_vars=["BLUECHAT_PERMISSION_URL","BLUECHAT_PERMISSION_SECRET","BLUECHAT_PERMISSION_SOCKET","BLUECHAT_SECRET_ENABLED","ELECTRON_RUN_AS_NODE"]',
       '-c', 'mcp_servers.bluechat.tool_timeout_sec=660');
     prompt += '\n\nSi necesitas una contraseña, token, clave API u otro secreto, llama a la herramienta MCP bluechat request_secret. Usa la ruta temporal devuelta directamente sin imprimir su contenido. No solicites secretos por mensaje.';
   }
   if (model) args.push('-m', model);
   if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
-  if (temp) args.push('--add-dir', temp.dir);
+  // Los adjuntos no necesitan --add-dir: el sandbox ya deja leerlos en la carpeta temporal
   // El prompt va por stdin ('-'): sin límites de longitud ni problemas de comillas
-  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const taskId = randomUUID();
   const task = {
     child: null,
     get pid() { return this.child?.pid; },
@@ -125,7 +160,7 @@ export function executeCodexTask({
         lockThread(resumeId);
         let result;
         try {
-          result = await runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread: lockThread, onEvent: event => {
+          result = await runCodexAttempt({ args, images, env, jail, targetDir, resumeId, input, retry, task, owner, onThread: lockThread, onEvent: event => {
             if (event.type === 'text_delta') {
               if (firstDelta && accumulatedText) {
                 accumulatedText += '\n\n';
@@ -147,19 +182,26 @@ export function executeCodexTask({
     return { sessionId: resumeId || null, message: THREAD_BUSY_MESSAGE };
   };
 
+  // Un fallo pasajero (red, OpenAI caído) se espera aquí: la tarea sigue sola en cuanto se renueva la sesión
+  const waitForAuth = (options) => retryWhileTemporary(
+    async () => ensureCodexAuth(options),
+    (state) => state === 'reconnect' && !codexReconnectRequired(),
+    { isCanceled: () => activeProcesses.get(owner) !== task, waitMs: authWaitMs, retryMs: 1000 }
+  );
+
   async function run() {
-    const initialAuth = await ensureCodexAuth();
+    const initialAuth = await waitForAuth();
     if (activeProcesses.get(owner) !== task) return { message: 'Tarea cancelada' };
-    if (initialAuth === 'reconnect') return { message: RECONNECT_MESSAGE };
+    if (initialAuth === 'reconnect') return { message: authMessage() };
 
     const attemptedAuth = readCodexAuth();
     const first = await attempt(sessionId, prompt);
     if (!first.authError || activeProcesses.get(owner) !== task) return first;
 
-    const refreshed = await ensureCodexAuth({ rejected: attemptedAuth });
+    const refreshed = await waitForAuth({ rejected: attemptedAuth });
     if (activeProcesses.get(owner) !== task) return { ...first, message: 'Tarea cancelada' };
     if (refreshed === 'unmanaged') return { ...first, message: 'La autenticación de Codex falló. Pide al administrador que compruebe su configuración.' };
-    if (refreshed === 'reconnect') return first;
+    if (refreshed === 'reconnect') return { ...first, message: authMessage() };
 
     console.info('[codex] Reintentando una vez la tarea tras renovar la sesión.');
     // Si ya hubo trabajo, continuar el mismo turno desde su contexto para evitar repetir acciones.
@@ -189,7 +231,7 @@ export function executeCodexTask({
   return { taskId, sessionId: sessionId || null };
 }
 
-function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread, onEvent }) {
+function runCodexAttempt({ args, images, env, jail, targetDir, resumeId, input, retry, task, owner, onThread, onEvent }) {
   const imageArgs = images.flatMap(img => ['-i', img]);
   // En exec, --image acepta varios valores y consumiría los argumentos posicionales.
   // En resume, las imágenes pertenecen al subcomando.
@@ -200,7 +242,7 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   const spawnOptions = { cwd: targetDir, env, stdio: ['pipe', 'pipe', 'pipe'] };
   const child = process.platform === 'win32'
     ? spawn('cmd.exe', ['/c', bin, ...invocation], spawnOptions)
-    : spawn(bin, invocation, { ...spawnOptions, detached: true });
+    : spawn(jail?.command || bin, [...(jail?.prefix || []), ...invocation], { ...spawnOptions, detached: true });
 
   task.child = child;
   let capturedSessionId = resumeId || null;
@@ -213,10 +255,11 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   let usage = null;
   const textSent = new Map(); // id del mensaje -> texto ya enviado (por si llega en varias actualizaciones)
   const toolsSent = new Set();
+  const generated = trackCodexImages(resumeId, targetDir);
 
   const sendText = (item) => {
     const prev = textSent.get(item.id) ?? null;
-    const full = String(item.text || '');
+    const full = generated.rewrite(capturedSessionId, String(item.text || ''));
     if (prev === null && accumulatedText) {
       accumulatedText += '\n\n';
       onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
@@ -315,6 +358,10 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   return new Promise(resolve => {
     child.on('close', code => {
       task.child = null;
+      if (activeProcesses.get(owner) === task) {
+        const markdown = generated.pending(capturedSessionId, accumulatedText);
+        if (markdown) sendText({ id: 'generated-images', text: markdown });
+      }
       const details = { exitCode: code, sessionId: capturedSessionId, didWork };
       if (code === 0 && !failure) {
         resolve({ ...details, success: true, result: usage ? { usage } : null });

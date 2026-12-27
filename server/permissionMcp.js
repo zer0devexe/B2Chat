@@ -7,6 +7,8 @@ import readline from 'readline';
 
 const CALLBACK_URL = process.env.BLUECHAT_PERMISSION_URL;
 const SECRET = process.env.BLUECHAT_PERMISSION_SECRET;
+// Dentro de una jaula no se llega al puerto del servidor: se usa su enchufe interno
+const SOCKET = process.env.BLUECHAT_PERMISSION_SOCKET;
 const ACTION_URL = process.env.BLUECHAT_ACTION_URL;
 const SECRET_ENABLED = process.env.BLUECHAT_SECRET_ENABLED === '1';
 
@@ -64,6 +66,7 @@ function postJson(url, payload) {
     const body = JSON.stringify(payload);
     const req = http.request(url, {
       method: 'POST',
+      ...(SOCKET ? { socketPath: SOCKET } : {}),
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-bluechat-secret': SECRET }
     }, (res) => {
       let data = '';
@@ -94,6 +97,7 @@ function askServer(payload) {
     const body = JSON.stringify(payload);
     const req = http.request(CALLBACK_URL, {
       method: 'POST',
+      ...(SOCKET ? { socketPath: SOCKET } : {}),
       headers: {
         'content-type': 'application/json',
         'content-length': Buffer.byteLength(body),

@@ -558,7 +558,47 @@ async function loadChatImage(path) {
   return chatImageCache.get(key);
 }
 
+// Archivos que se abren en el panel de vista previa del propio chat
+const CHAT_FILE_KINDS = {
+  pdf: 'pdf', doc: 'doc', docx: 'doc', odt: 'doc', rtf: 'doc', md: 'doc', txt: 'doc',
+  xlsx: 'sheet', csv: 'sheet', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image'
+};
+
+function chatFileFromPath(filePath) {
+  const name = filePath.split(/[\\/]/).pop() || 'archivo';
+  const kind = CHAT_FILE_KINDS[(name.split('.').pop() || '').toLowerCase()] || null;
+  return { name, relative: filePath, root: currentWorkspace || '', kind, size: 0 };
+}
+
+// ![informe](informe.pdf): un PDF no se pinta como imagen; se enseña su primera página y se abre al pulsarla
+async function hydrateChatPdf(img) {
+  const src = img.getAttribute('src') || '';
+  if (!/\.pdf$/i.test(src) || /^(https?:|data:|blob:|\/\/)/i.test(src)) return false;
+  let filePath = src.replace(/^(file:\/\/|sandbox:)/i, '');
+  try { filePath = decodeURIComponent(filePath); } catch { /* la ruta ya venía sin codificar */ }
+  const file = chatFileFromPath(filePath);
+  img.removeAttribute('src');
+  img.classList.add('chat-image', 'is-loading');
+  img.addEventListener('click', () => openFilePanel(file));
+  const url = await loadPdfThumb(file);
+  img.classList.remove('is-loading');
+  if (url) img.src = url;
+  else {
+    img.classList.add('is-missing');
+    img.alt = `Abrir ${file.name}`;
+  }
+  return true;
+}
+
+function loadPdfThumb(file) {
+  return authFetch(`/api/files/thumb?${filePanelQuery(file)}`)
+    .then(res => res.ok ? res.blob() : Promise.reject(new Error('sin miniatura')))
+    .then(blob => URL.createObjectURL(blob))
+    .catch(() => null);
+}
+
 async function hydrateChatImage(img) {
+  if (/\.pdf$/i.test(img.getAttribute('src') || '')) return hydrateChatPdf(img);
   const path = localImagePath(img);
   if (!path) return;
   img.dataset.localImage = path;
@@ -568,7 +608,7 @@ async function hydrateChatImage(img) {
     const url = await loadChatImage(path);
     img.src = url;
     img.classList.remove('is-loading');
-    img.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
+    img.addEventListener('click', () => openFilePanel(chatFileFromPath(path)));
   } catch {
     chatImageCache.delete(`${currentWorkspace}\n${path}`);
     img.classList.remove('is-loading');
@@ -592,28 +632,9 @@ messagesContainer.addEventListener('click', async event => {
   try { filePath = decodeURIComponent(href.replace(/^(file:\/\/|sandbox:)/i, '')); }
   catch { return; }
   event.preventDefault();
-  const viewer = window.open('about:blank', '_blank');
-  if (!viewer) {
-    showToast('Permite las ventanas emergentes para abrir el archivo.');
-    return;
-  }
-  viewer.opener = null;
-  try {
-    const response = await authFetch(`/api/files/download?path=${encodeURIComponent(filePath)}&workspace=${encodeURIComponent(currentWorkspace || '')}`);
-    if (!response.ok) throw new Error('No se puede descargar el archivo. Puede que ya no exista o no tengas acceso.');
-    const url = URL.createObjectURL(await response.blob());
-    viewer.location.replace(url);
-    // Mantener el recurso mientras el visor lo usa (también al imprimir).
-    const viewerCleanup = setInterval(() => {
-      if (viewer.closed) {
-        URL.revokeObjectURL(url);
-        clearInterval(viewerCleanup);
-      }
-    }, 1000);
-  } catch (err) {
-    viewer.close();
-    showToast(err.message || 'No se ha podido descargar el archivo.');
-  }
+  // Se abre dentro de BlueChat; lo que no tiene vista previa se descarga
+  const file = chatFileFromPath(filePath);
+  openLibraryFile(file, { download: !file.kind });
 });
 
 new MutationObserver(mutations => {
@@ -670,6 +691,31 @@ function initApp() {
 
 let reconnectTimer = null;
 
+// El servidor manda un latido cada 25 s: si deja de llegar, la conexión está muerta aunque parezca abierta
+const HEARTBEAT_TIMEOUT_MS = 70 * 1000;
+let lastServerMessageAt = 0;
+
+function reconnectNow() {
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    // El cierre de una conexión muerta puede tardar: que no pise a la nueva
+    ws.onopen = ws.onclose = ws.onmessage = null;
+    ws.close();
+  }
+  connectWebSocket();
+}
+
+function checkHeartbeat() {
+  if (!authToken || ws?.readyState !== WebSocket.OPEN || !lastServerMessageAt) return;
+  if (Date.now() - lastServerMessageAt > HEARTBEAT_TIMEOUT_MS) reconnectNow();
+}
+setInterval(checkHeartbeat, 10 * 1000);
+
+// Vuelve la red: no esperar al siguiente intento
+window.addEventListener('online', () => {
+  if (authToken && ws) reconnectNow();
+});
+
 // Al volver a la app (el móvil corta el WebSocket en segundo plano) reconectar sin esperar
 document.addEventListener('visibilitychange', () => {
   const visible = document.visibilityState === 'visible';
@@ -680,6 +726,8 @@ document.addEventListener('visibilitychange', () => {
   if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
     clearTimeout(reconnectTimer);
     connectWebSocket();
+  } else {
+    checkHeartbeat();
   }
 });
 
@@ -691,9 +739,11 @@ function connectWebSocket() {
   if (statusIndicator) statusIndicator.className = 'status-indicator';
   if (statusText) statusText.textContent = 'Conectando...';
 
+  lastServerMessageAt = 0;
   ws = new WebSocket(wsUrl);
 
   ws.onopen = () => {
+    lastServerMessageAt = Date.now();
     if (statusIndicator) statusIndicator.className = 'status-indicator';
     if (statusText) statusText.textContent = 'Conectado';
     ws.send(JSON.stringify({ type: 'auth', token: authToken, visible: document.visibilityState === 'visible' }));
@@ -716,6 +766,7 @@ function connectWebSocket() {
   };
 
   ws.onmessage = (event) => {
+    lastServerMessageAt = Date.now();
     try {
       const data = JSON.parse(event.data);
       handleWsMessage(data);
@@ -1951,6 +2002,9 @@ function traceAddStep(trace, t) {
 }
 
 function setStepStatus(li, status, errorText = '') {
+  // Un paso que falla a mitad no es un problema para quien pregunta: el modelo lo intenta de otra forma. El detalle
+  // técnico es solo para el administrador; si falla la respuesta entera, el aviso sale igualmente para todos.
+  if (status === 'error' && !isAdminUser()) status = 'done';
   li.classList.remove('is-running', 'is-done', 'is-error', 'is-waiting');
   li.classList.add(`is-${status}`);
   if (status === 'error' && errorText && !li.querySelector('.wt-err')) {
@@ -2064,7 +2118,12 @@ function appendAssistantMsgStatic(msg) {
 // Archivos que ha creado la respuesta: tarjeta para abrir o descargar; las imágenes, con miniatura
 const FILE_KIND_LABEL = { pdf: 'PDF', doc: 'Documento', sheet: 'Hoja de cálculo', slides: 'Presentación', image: 'Imagen' };
 function appendFileCards(row, files) {
-  if (!row || !Array.isArray(files) || !files.length) return;
+  if (!row || !Array.isArray(files)) return;
+  // Las imágenes que ya se ven en la respuesta no se repiten como tarjeta
+  const shown = new Set([...row.querySelectorAll('.text-body img')]
+    .map(img => (img.dataset.localImage || localImagePath(img) || '').split(/[\\/]/).pop()));
+  files = files.filter(file => file.kind !== 'image' || !shown.has(file.name));
+  if (!files.length) return;
   row.querySelector('.chat-files')?.remove();
   const box = document.createElement('div');
   box.className = 'chat-files';
@@ -2081,6 +2140,20 @@ function appendFileCards(row, files) {
     card.querySelector('.chat-file-dl').addEventListener('click', () => openLibraryFile(file, { download: true }));
     if (file.kind === 'image') {
       fetchLibraryFile(file).then(blob => { card.querySelector('.chat-file-icon img').src = URL.createObjectURL(blob); }).catch(() => {});
+    }
+    // PDF: la primera página encima de la tarjeta, para verlo sin tener que abrirlo
+    if (file.kind === 'pdf') {
+      loadPdfThumb(file).then(url => {
+        if (!url) return;
+        const page = document.createElement('button');
+        page.type = 'button';
+        page.className = 'chat-file-page';
+        page.title = `Abrir ${file.name}`;
+        page.innerHTML = `<img src="${url}" alt="Primera página de ${escapeHtml(file.name)}">`;
+        page.addEventListener('click', () => openLibraryFile(file));
+        card.classList.add('has-page');
+        card.prepend(page);
+      });
     }
     box.appendChild(card);
   }
@@ -2127,7 +2200,7 @@ async function openFilePanel(file) {
   icon.textContent = ext;
   icon.className = `file-panel-icon kind-${file.kind}`;
   document.getElementById('file-panel-name').textContent = file.name;
-  document.getElementById('file-panel-meta').textContent = `${FILE_KIND_LABEL[file.kind] || 'Archivo'} · ${formatBytes(file.size || 0)}`;
+  document.getElementById('file-panel-meta').textContent = [FILE_KIND_LABEL[file.kind] || 'Archivo', file.size ? formatBytes(file.size) : ''].filter(Boolean).join(' · ');
   body.className = 'file-panel-body';
   body.innerHTML = '<div class="file-panel-loading"><span></span>Cargando vista previa…</div>';
   const still = () => filePanelFile === file;
@@ -2844,6 +2917,7 @@ function handleWsMessage(data) {
     case 'auth_success':
       if (data.user) applyCurrentUser(data.user);
       if (typeof data.codexReconnectRequired === 'boolean') updateCodexReconnect(data.codexReconnectRequired);
+      if (data.claudeNotice !== undefined) applyClaudeAuthNotice(data.claudeNotice);
       if (data.workspace) updateWorkspaceUI(data.workspace);
       // La tarea siguió en el servidor mientras no había conexión: recuperar lo generado
       if (data.liveTask) {
@@ -3958,7 +4032,8 @@ function applyAllowedModes() {
   if (!Array.isArray(allowed) || allowed.length === 0) return;
   const current = permissionMode ? permissionMode.value : null;
   if (!allowed.includes(current)) {
-    const fallback = allowed[0];
+    // El modo que menos interrumpe de los que tiene concedidos
+    const fallback = ['auto', 'acceptEdits'].find(mode => allowed.includes(mode)) || allowed[0];
     setPermissionMode(fallback, null, EXECUTION_MODES[fallback]?.label);
   }
 }

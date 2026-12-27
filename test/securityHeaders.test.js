@@ -73,7 +73,9 @@ test('seguridad: el servidor real entrega cabeceras, CSP por página y HSTS solo
   const port = await puertoLibre();
   const envFile = path.join(temporary, '.env');
   await fs.writeFile(envFile, `PORT=${port}\nHOST=127.0.0.1\n`);
-  const env = { ...process.env, BLUECHAT_DATA_DIR: path.join(temporary, 'data'), BLUECHAT_ENV_FILE: envFile, BLUECHAT_OPEN_BROWSER: '0' };
+  const env = { ...process.env, BLUECHAT_DATA_DIR: path.join(temporary, 'data'), BLUECHAT_ENV_FILE: envFile, BLUECHAT_OPEN_BROWSER: '0', HOME: temporary, USERPROFILE: temporary };
+  // Sin acceso a las sesiones reales de los CLI
+  for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME']) delete env[key];
   delete env.PORT;
   delete env.HOST;
   child = spawn(process.execPath, ['server/index.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
