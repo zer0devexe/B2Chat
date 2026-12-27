@@ -136,9 +136,9 @@ export function codexJail({ binary, dir, workspace, readOnly = false }) {
   if (fs.existsSync(internalSocket)) binds.push([internalSocket, SOCKET]);
   if (!within(process.execPath, '/usr')) binds.push([process.execPath, process.execPath]);
   const access = readOnly ? 'read' : 'write';
-  const files = { ':root': 'read', '/tmp': 'write', [dir]: access, [workspace]: access, [home]: 'deny' };
-  if (fs.existsSync(internalSocket)) files[SOCKET] = 'deny';
-  const table = Object.entries(files).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',');
+  const files = new Map([[':root', 'read'], ['/tmp', 'write'], [dir, access], [workspace, access], [home, 'deny']]);
+  if (fs.existsSync(internalSocket)) files.set(SOCKET, 'deny');
+  const table = [...files].map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',');
   return {
     command: process.execPath,
     prefix: [LAUNCHER, ...outerJail({ dir, workspace, session: home, binds, names: PROJECT_CONFIG.codex }), '--', file],
