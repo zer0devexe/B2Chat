@@ -10,6 +10,7 @@ import { toolBinary } from './toolsManager.js';
 import { withPython } from './pythonShim.js';
 import { needsTextExtraction, extractText } from './attachmentText.js';
 import { sandboxSettings, sandboxEnv } from './sandbox.js';
+import { internalSocket, jailAvailable, networkJail } from './jail.js';
 import {
   isClaudeAuthError, isTemporaryAuthError, usesHostClaudeLogin, claudeLoginNeedsRenewal, renewClaudeLoginForTask,
   reportClaudeAuthFailure, reportClaudeAuthSuccess, CLAUDE_RELOGIN_MESSAGE, CLAUDE_TEMPORARY_AUTH_MESSAGE
@@ -457,6 +458,7 @@ function runClaudeTask(options, retried) {
   // Cuando Claude Code necesita permiso lo pide a través del servidor MCP de BlueChat (y este, a la web).
   // La configuración va en un archivo temporal porque lleva el secreto de la tarea.
   let mcpConfigPath = null;
+  const jail = sandboxDir && jailAvailable() ? networkJail(getClaudeBinary(), targetDir) : null;
   if (permissionBridge) {
     mcpConfigPath = path.join(tmpDir, `mcp-${taskId}.json`);
     fs.writeFileSync(mcpConfigPath, JSON.stringify({
@@ -468,6 +470,7 @@ function runClaudeTask(options, retried) {
           env: {
             BLUECHAT_PERMISSION_URL: permissionBridge.url,
             BLUECHAT_PERMISSION_SECRET: permissionBridge.secret,
+            ...(jail ? { BLUECHAT_PERMISSION_SOCKET: internalSocket } : {}),
             ...(permissionBridge.secrets ? { BLUECHAT_SECRET_ENABLED: '1' } : {}),
             // Herramientas de BlueChat para el modelo (crear un proyecto y mover la conversación a él)
             ...(permissionBridge.actionUrl ? { BLUECHAT_ACTION_URL: permissionBridge.actionUrl } : {}),
@@ -557,7 +560,7 @@ function runClaudeTask(options, retried) {
         env: childEnv,
         stdio: ['ignore', 'pipe', 'pipe']
       })
-    : spawn(bin, args, {
+    : spawn(jail?.command || bin, [...(jail?.prefix || []), ...args], {
         cwd: targetDir,
         env: childEnv,
         stdio: ['ignore', 'pipe', 'pipe']

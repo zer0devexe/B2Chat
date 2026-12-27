@@ -114,7 +114,7 @@ export function executeCodexTask({
     env.BLUECHAT_SECRET_ENABLED = '1';
     args.push('-c', 'mcp_servers.bluechat.command=' + JSON.stringify(process.execPath),
       '-c', 'mcp_servers.bluechat.args=' + JSON.stringify([path.join(projectRoot, 'server', 'permissionMcp.js')]),
-      '-c', 'mcp_servers.bluechat.env_vars=["BLUECHAT_PERMISSION_URL","BLUECHAT_PERMISSION_SECRET","BLUECHAT_SECRET_ENABLED","ELECTRON_RUN_AS_NODE"]',
+      '-c', 'mcp_servers.bluechat.env_vars=["BLUECHAT_PERMISSION_URL","BLUECHAT_PERMISSION_SECRET","BLUECHAT_PERMISSION_SOCKET","BLUECHAT_SECRET_ENABLED","ELECTRON_RUN_AS_NODE"]',
       '-c', 'mcp_servers.bluechat.tool_timeout_sec=660');
     prompt += '\n\nSi necesitas una contraseña, token, clave API u otro secreto, llama a la herramienta MCP bluechat request_secret. Usa la ruta temporal devuelta directamente sin imprimir su contenido. No solicites secretos por mensaje.';
   }

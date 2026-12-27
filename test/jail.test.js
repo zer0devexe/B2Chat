@@ -25,7 +25,7 @@ process.env.BLUECHAT_DATA_DIR = data;
 process.env.BLUECHAT_SANDBOX_ROOT = users;
 process.env.CLAVE_DEL_SERVIDOR = 'SECRETO';
 
-const { agyJail, codexJail, jailAvailable, JAIL_MISSING } = await import('../server/jail.js');
+const { agyJail, codexJail, networkJail, jailAvailable, JAIL_MISSING } = await import('../server/jail.js');
 const { executeCodexTask } = await import('../server/codexRunner.js');
 const skip = !jailAvailable() && 'sin bubblewrap';
 test.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -60,6 +60,30 @@ test('la terminal de Gemini no ve la sesión de Google ni los procesos de fuera'
   assert.match(out, /MIA/);
   assert.match(out, /termina/);
   assert.ok(Number(out.match(/^(\d+)$/m)[1]) < 10);
+});
+
+test('la jaula no llega a los programas del servidor', { skip }, async (t) => {
+  const { createServer } = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const server = createServer((req, res) => res.end('ALCANZADO')).listen(0, '0.0.0.0');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const ips = Object.values(os.networkInterfaces()).flat().filter(a => a.family === 'IPv4').map(a => a.address);
+  const urls = [...ips, '10.0.2.2'].map(ip => `http://${ip}:${port}`);
+  const curl = (command, args, env) => new Promise(resolve => {
+    let out = '';
+    spawn(command, args, { env }).on('close', () => resolve(out)).stdout.on('data', d => { out += d; });
+  });
+  const script = `curl -sm2 ${urls.join(' ')}; ip route; echo fin`;
+  assert.match(await curl('bash', ['-c', script], process.env), /ALCANZADO/);
+  const jail = agyJail({ binary: program, dir, workspace: work });
+  const claude = networkJail(program, work);
+  for (const [{ command, prefix }, line] of [[jail, script], [jail, `bash -c '${script}'`], [claude, script]]) {
+    const out = await curl(command, [...prefix, line], jail.env);
+    assert.doesNotMatch(out, /ALCANZADO/);
+    assert.match(out, /blackhole 169\.254\.0\.0\/16[\s\S]*fin/);
+  }
 });
 
 test('la configuración que trae un proyecto no llega al programa', { skip }, () => {

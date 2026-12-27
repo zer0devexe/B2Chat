@@ -28,6 +28,7 @@ import { getPushPublicKey, addSubscription, removeSubscription, forgetUserPush, 
 import connectRouter from './connect.js';
 import { isRestricted, isPathAllowed, isModeAllowed, toolPathViolation } from './accessPolicy.js';
 import { ensureSandboxDir } from './sandbox.js';
+import { internalSocket } from './jail.js';
 import { DATA_DIR } from './paths.js';
 import { getGitChanges, getGitSummary } from './gitInfo.js';
 
@@ -216,10 +217,12 @@ assignLegacyOwner(getAdminUsername());
 // porque el input de una herramienta (p. ej. Write) puede superar su límite de tamaño.
 // --------------------------------------------------------------------------
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+// Con HOST en otra IP de la máquina, las tareas llaman desde esa misma IP
+const fromThisServer = (req) => req.viaSocket || LOOPBACK.has(req.socket.remoteAddress) || req.socket.remoteAddress === HOST;
 
 app.post('/internal/permission', express.json({ limit: '20mb' }), async (req, res) => {
   const secret = req.headers['x-bluechat-secret'];
-  if (!LOOPBACK.has(req.socket.remoteAddress) || typeof secret !== 'string') {
+  if (!fromThisServer(req) || typeof secret !== 'string') {
     return res.status(403).json({ behavior: 'deny', message: 'No autorizado' });
   }
   const decision = await requestPermission(secret, req.body || {});
@@ -229,7 +232,7 @@ app.post('/internal/permission', express.json({ limit: '20mb' }), async (req, re
 // Herramientas de BlueChat que usa el modelo desde el mismo servidor MCP (p. ej. crear un proyecto)
 app.post('/internal/action', express.json({ limit: '1mb' }), async (req, res) => {
   const secret = req.headers['x-bluechat-secret'];
-  if (!LOOPBACK.has(req.socket.remoteAddress) || typeof secret !== 'string') {
+  if (!fromThisServer(req) || typeof secret !== 'string') {
     return res.status(403).json({ ok: false, error: 'No autorizado' });
   }
   res.json(await runTaskAction(secret, String(req.body?.action || ''), req.body?.args));
@@ -1767,6 +1770,19 @@ function getLocalIps() {
 // Mantener el catálogo de modelos al día con la API de Anthropic
 const MODELS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).unref();
+
+// Las tareas de usuarios aislados no llegan a los puertos del servidor (jailRun.js): piden permisos por este enchufe,
+// que solo atiende las rutas internas
+if (process.platform === 'linux') {
+  fs.mkdirSync(path.dirname(internalSocket), { recursive: true });
+  fs.rmSync(internalSocket, { force: true });
+  http.createServer((req, res) => {
+    if (!req.url.startsWith('/internal/')) return res.writeHead(404).end();
+    req.viaSocket = true;
+    app(req, res);
+  }).on('error', err => console.error('[jaula] Sin canal interno:', err.message))
+    .listen(internalSocket, () => fs.chmodSync(internalSocket, 0o600));
+}
 
 server.listen(PORT, HOST, async () => {
   runModelsSync(null, 'arranque');
