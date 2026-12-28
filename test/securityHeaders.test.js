@@ -68,7 +68,8 @@ test('seguridad: el servidor real entrega cabeceras, CSP por página y HSTS solo
       const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
       try { await exited; } finally { clearTimeout(timer); }
     }
-    await fs.rm(temporary, { recursive: true, force: true });
+    // Los CLI que el servidor lanzó pueden seguir escribiendo un momento: se reintenta
+    await fs.rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   const port = await puertoLibre();
   const envFile = path.join(temporary, '.env');

@@ -90,7 +90,7 @@ export function probeAgyAuth(binary = getAgyBinary(), { spawnFn = spawn, timeout
 
 // Antigravity solo distingue entre aprobar todo o denegar (sin terminal) lo que pide aprobación
 // Antigravity no aísla la terminal (su --sandbox deja escribir en todo el servidor): los usuarios aislados solo la
-// tienen dentro de la jaula de BlueChat. Donde no se puede crear, se quedan sin ella; si el modelo no lo sabe, la intenta usar y la respuesta se queda en «acciones denegadas».
+// tienen dentro de la jaula de B2Chat. Donde no se puede crear, se quedan sin ella; si el modelo no lo sabe, la intenta usar y la respuesta se queda en «acciones denegadas».
 const NO_TERMINAL_HINT = 'No puedes usar la terminal ni ejecutar programas en esta tarea: no lo intentes. Si la petición lo necesita '
   + '(por ejemplo, crear un PDF o un documento de Office), dilo en una frase y recomienda elegir un modelo de Claude o ChatGPT, que sí pueden. '
   + 'Sí puedes generar imágenes y escribir archivos de texto en la carpeta de trabajo.';
@@ -194,7 +194,7 @@ export function executeAgyTask({
   function formatFailureMessage({ code, failure, stderr, authError, temporary }) {
     if (temporary) return 'No se ha podido comprobar la sesión de Gemini por un problema temporal. Vuelve a probar en unos minutos.';
     if (authError) {
-      return 'Gemini no está conectado en el servidor: ejecuta `agy acp --login` por SSH con el usuario que ejecuta BlueChat.';
+      return 'Gemini no está conectado en el servidor: ejecuta `agy acp --login` por SSH con el usuario que ejecuta B2Chat.';
     }
     return failure || String(stderr).replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').slice(-6).join('\n') || `Gemini finalizó con código ${code}`;
   }

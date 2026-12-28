@@ -12,7 +12,7 @@ import { EFFORT_LEVELS } from './claudeRunner.js';
 
 const CONFIG_FILE = path.join(DATA_DIR, 'orchestration.json');
 
-// Ajustes por usuario. `null` en un modelo o esfuerzo = «elige BlueChat» (ver recommendRoles).
+// Ajustes por usuario. `null` en un modelo o esfuerzo = «elige B2Chat» (ver recommendRoles).
 export const DEFAULT_CONFIG = {
   enabled: false,
   reviewerModel: null,
@@ -107,7 +107,7 @@ export function pickEffort(model, wanted) {
 const byProvider = (models, provider) => models.filter(m => (m.provider || 'claude') === provider);
 
 /**
- * Reparto de papeles que recomienda BlueChat, calculado con el catálogo vivo (así sigue valiendo
+ * Reparto de papeles que recomienda B2Chat, calculado con el catálogo vivo (así sigue valiendo
  * cuando salen modelos nuevos; no hay ningún id fijo):
  *  - Desarrollador: el Claude por defecto del catálogo (Opus), esfuerzo alto. Es el que escribe y ejecuta.
  *  - Revisor: el mejor modelo de ChatGPT (Codex) con esfuerzo alto. Es de otra familia: sus fallos no

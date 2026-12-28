@@ -1,5 +1,5 @@
 #!/bin/sh
-# Servidor principal (BlueChat): manda auth.json y users.json al espejo si han cambiado (cron cada minuto).
+# Servidor principal (B2Chat): manda auth.json y users.json al espejo si han cambiado (cron cada minuto).
 # Uso: push-auth.sh <destino ssh> <clave>
 set -eu
 DATA="${BLUECHAT_DATA_DIR:-$HOME/Utils/BlueChat/data}"

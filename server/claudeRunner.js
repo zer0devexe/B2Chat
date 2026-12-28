@@ -455,7 +455,7 @@ function runClaudeTask(options, retried) {
   const cliMode = sandboxDir && permissionMode === 'auto' ? 'bypassPermissions' : (CLI_PERMISSION_MODES[permissionMode] || 'default');
   args.push('--permission-mode', cliMode);
 
-  // Cuando Claude Code necesita permiso lo pide a través del servidor MCP de BlueChat (y este, a la web).
+  // Cuando Claude Code necesita permiso lo pide a través del servidor MCP de B2Chat (y este, a la web).
   // La configuración va en un archivo temporal porque lleva el secreto de la tarea.
   let mcpConfigPath = null;
   const jail = sandboxDir && jailAvailable() ? networkJail(getClaudeBinary(), targetDir) : null;
@@ -472,7 +472,7 @@ function runClaudeTask(options, retried) {
             BLUECHAT_PERMISSION_SECRET: permissionBridge.secret,
             ...(jail ? { BLUECHAT_PERMISSION_SOCKET: internalSocket } : {}),
             ...(permissionBridge.secrets ? { BLUECHAT_SECRET_ENABLED: '1' } : {}),
-            // Herramientas de BlueChat para el modelo (crear un proyecto y mover la conversación a él)
+            // Herramientas de B2Chat para el modelo (crear un proyecto y mover la conversación a él)
             ...(permissionBridge.actionUrl ? { BLUECHAT_ACTION_URL: permissionBridge.actionUrl } : {}),
             // Con la app de escritorio el servidor corre sobre el Node de Electron
             ...(process.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE } : {})

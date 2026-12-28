@@ -1,4 +1,4 @@
--- BlueChat.app: arranca el servidor al abrirla y lo detiene al salir (Dock -> Salir o Cmd+Q).
+-- B2Chat.app: arranca el servidor al abrirla y lo detiene al salir (Dock -> Salir o Cmd+Q).
 property serverPid : ""
 
 on run

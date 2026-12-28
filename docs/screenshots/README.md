@@ -1,4 +1,4 @@
-# Capturas de BlueChat
+# Capturas de B2Chat
 
 Capturadas el **30 de octubre de 2026** desde las interfaces reales de **BlueChat 1.6.1**, usando el servidor del paquete oficial con un directorio de datos y un usuario de demostración independientes.
 

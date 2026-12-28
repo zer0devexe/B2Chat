@@ -1,5 +1,5 @@
 // Proyectos creados por el agente (como en T3 Code): cuando una conversación pide «créame esto» y no está en
-// un proyecto adecuado, el modelo llama a la herramienta create_project de BlueChat. Aquí se crea la carpeta
+// un proyecto adecuado, el modelo llama a la herramienta create_project de B2Chat. Aquí se crea la carpeta
 // (con git, README y un primer commit) o se elige una existente, y la conversación pasa a ese proyecto.
 import fs from 'fs';
 import os from 'os';
@@ -71,12 +71,12 @@ export function createProject(user, { name, folder, description } = {}, options 
     git(dir, ['init', '-q', '-b', 'main']);
     result.git = true;
     git(dir, ['add', 'README.md']);
-    // Sin identidad de git configurada en el servidor, el commit va a nombre de BlueChat
+    // Sin identidad de git configurada en el servidor, el commit va a nombre de B2Chat
     let identity = [];
     try {
       git(dir, ['config', 'user.email']);
     } catch {
-      identity = ['-c', 'user.name=BlueChat', '-c', 'user.email=bluechat@localhost'];
+      identity = ['-c', 'user.name=B2Chat', '-c', 'user.email=bluechat@localhost'];
     }
     git(dir, [...identity, 'commit', '-q', '-m', 'Primer commit']);
   } catch (err) {
@@ -99,7 +99,7 @@ export function isProjectEdit(tool, input, dir) {
 /** Instrucciones para el modelo: cuándo crear el proyecto y mover la conversación */
 export function projectToolHint(workspace) {
   return [
-    'BlueChat — proyectos: tienes la herramienta `create_project` (servidor MCP «bluechat»).',
+    'B2Chat — proyectos: tienes la herramienta `create_project` (servidor MCP «bluechat»).',
     `Esta conversación trabaja ahora en: ${workspace || '(sin carpeta)'}.`,
     'Si el usuario te pide crear algo nuevo con varios archivos (una app, una web, un juego, una herramienta…) y esa carpeta no es un proyecto adecuado para ello (por ejemplo, una carpeta general como el home o Documentos, o un proyecto que no tiene nada que ver), llama a `create_project` ANTES de crear archivos: crea la carpeta del proyecto (con git y README) y mueve esta conversación allí.',
     'Después trabaja en la ruta que te devuelve: usa rutas absolutas y, en la terminal, entra antes con cd. No la uses si ya estás en el proyecto correcto, para cambios pequeños o si el usuario no quiere un proyecto aparte.'

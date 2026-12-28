@@ -4,7 +4,7 @@
 // petición y al token le quedan menos de 5 minutos; aquí se le pide que lo haga (con «claude -p /usage», que
 // no gasta cuota) justo antes de que caduque, y también cuando una tarea falla por autenticación. No sirve «claude auth status»:
 // con una cuenta ya usada puede responder «loggedIn: true» sin renovar nada. Se deja la renovación al CLI
-// a propósito: rota el refresh token y coordina varios procesos con su propio bloqueo; si BlueChat lo
+// a propósito: rota el refresh token y coordina varios procesos con su propio bloqueo; si B2Chat lo
 // renovara por su cuenta, podría invalidar la sesión de una tarea en marcha.
 //
 // Si el servidor de Anthropic rechaza el refresh token, el CLI vacía los tokens del archivo: esa es la señal de que

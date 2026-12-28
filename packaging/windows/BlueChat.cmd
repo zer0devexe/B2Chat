@@ -1,8 +1,8 @@
 @echo off
-rem Lanzador de BlueChat instalado. Los datos del usuario van en %APPDATA%\BlueChat
+rem Lanzador de B2Chat instalado. Los datos del usuario van en %APPDATA%\BlueChat
 rem para que las actualizaciones no los toquen. Con --background no abre el navegador.
 setlocal
-title BlueChat
+title B2Chat
 set "APPDIR=%~dp0"
 set "USERDIR=%APPDATA%\BlueChat"
 if not exist "%USERDIR%" mkdir "%USERDIR%"
@@ -14,6 +14,6 @@ if /i not "%~1"=="--background" set "BLUECHAT_OPEN_BROWSER=1"
 "%APPDIR%runtime\node.exe" "%APPDIR%app\server\index.js"
 if errorlevel 1 (
   echo.
-  echo BlueChat se ha detenido con un error. Revisa el mensaje de arriba.
+  echo B2Chat se ha detenido con un error. Revisa el mensaje de arriba.
   pause
 )

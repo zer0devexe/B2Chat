@@ -96,7 +96,7 @@ function loadCredentials() {
   return seeded;
 }
 
-// Espejo de cuentas (BetaChat): otro servidor copia aquí auth.json y users.json; se recargan al cambiar
+// Espejo de cuentas (segundo VPS): otro servidor copia aquí auth.json y users.json; se recargan al cambiar
 export const authMirrorOf = () => (process.env.BLUECHAT_AUTH_MIRROR_OF || '').trim() || null;
 if (authMirrorOf()) {
   const reload = (file, apply) => fs.watchFile(file, { interval: 3000 }, (cur, prev) => {

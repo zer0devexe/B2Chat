@@ -29,7 +29,7 @@ case "${1:-run}" in
   enable)
     prepare
     sudo systemctl enable --now "$SERVICE"
-    echo "BlueChat arrancará solo al encender la máquina, con el usuario $(id -un)."
+    echo "B2Chat arrancará solo al encender la máquina, con el usuario $(id -un)."
     echo "Logs: bluechat logs"
     ;;
   disable)
@@ -52,7 +52,7 @@ case "${1:-run}" in
     cat <<EOF
 Uso: bluechat [comando]
 
-  run       Arrancar BlueChat en primer plano (por defecto)
+  run       Arrancar B2Chat en primer plano (por defecto)
   login     Vincular tu cuenta de Claude (Pro, Max o Team)
   enable    Activarlo como servicio: arranca solo y sigue aunque cierres el SSH
   disable   Desactivar el servicio

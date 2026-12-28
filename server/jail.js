@@ -28,7 +28,7 @@ const findBwrap = () => String(process.env.PATH || '').split(path.delimiter).fil
   .map(dir => path.join(dir, 'bwrap')).find(file => fs.existsSync(file));
 
 let available;
-/** Enchufe por el que una tarea enjaulada pide una contraseña a BlueChat (index.js) */
+/** Enchufe por el que una tarea enjaulada pide una contraseña a B2Chat (index.js) */
 export const internalSocket = path.join(DATA_DIR, '.tmp', 'interno.sock');
 
 /** ¿Se pueden crear las jaulas y su red en este servidor? */
@@ -117,7 +117,7 @@ function codexProgram(binary) {
     return { file, binds: [[root, root]] };
   }
   const root = path.dirname(path.dirname(file));
-  // Nunca una carpeta que contenga la personal o los datos de BlueChat
+  // Nunca una carpeta que contenga la personal o los datos de B2Chat
   const visible = within(os.homedir(), root) || within(projectRoot, root) ? file : root;
   return { file, binds: [[visible, visible]] };
 }

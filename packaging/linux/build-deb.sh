@@ -22,10 +22,10 @@ Section: devel
 Priority: optional
 Architecture: $ARCH
 Maintainer: lizasodev <zeropersonalmail@gmail.com>
-Homepage: https://github.com/lizasodev/BlueChat
+Homepage: https://github.com/zer0devexe/B2Chat
 Installed-Size: $(du -sk "$PKG" | cut -f1)
-Description: BlueChat - orquestador de agentes para escritorio, web y móvil
- Servidor de BlueChat para conectar la app de escritorio, la web y el móvil.
+Description: B2Chat - orquestador de agentes para escritorio, web y móvil
+ Servidor de B2Chat para conectar la app de escritorio, la web y el móvil.
  Incluye Node.js y Claude Code: no necesita nada más instalado.
 EOF
 
@@ -40,7 +40,7 @@ if [ "$1" = "configure" ]; then
   done
   cat <<'MSG'
 
-BlueChat instalado. Con tu usuario (no root):
+B2Chat instalado. Con tu usuario (no root):
   bluechat login    vincular tu cuenta de Claude
   bluechat enable   dejarlo como servicio (sigue aunque cierres el SSH)
   bluechat help     ver todos los comandos

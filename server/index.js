@@ -229,7 +229,7 @@ app.post('/internal/permission', express.json({ limit: '20mb' }), async (req, re
   res.json(decision);
 });
 
-// Herramientas de BlueChat que usa el modelo desde el mismo servidor MCP (p. ej. crear un proyecto)
+// Herramientas de B2Chat que usa el modelo desde el mismo servidor MCP (p. ej. crear un proyecto)
 app.post('/internal/action', express.json({ limit: '1mb' }), async (req, res) => {
   const secret = req.headers['x-bluechat-secret'];
   if (!fromThisServer(req) || typeof secret !== 'string') {
@@ -242,7 +242,7 @@ app.use(express.json());
 app.use('/api/connect', connectRouter);
 // Cada instalación es su propia app: el nombre sale del .env de este servidor (APP_NAME) y la
 // app instalada solo habla con él. Nada de este servidor (claves, usuarios) va en el repositorio.
-const APP_NAME = (process.env.APP_NAME || 'BlueChat').trim().slice(0, 40) || 'BlueChat';
+const APP_NAME = (process.env.APP_NAME || 'B2Chat').trim().slice(0, 40) || 'B2Chat';
 const escapeAttr = (v) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 app.get('/manifest.json', (req, res) => {
@@ -259,11 +259,11 @@ app.get(['/', '/index.html'], (req, res) => {
   const html = fs.readFileSync(path.join(projectRoot, 'public', 'index.html'), 'utf-8')
     .replace('href="css/style.css"', `href="css/style.css?v=${assetVersion('css/style.css')}"`)
     .replace(/src="js\/app\.js(\?v=[^"]*)?"/, `src="js/app.js?v=${assetVersion('js/app.js')}"`)
-    .replace('<title>BlueChat</title>', `<title>${escapeAttr(APP_NAME)}</title>`)
-    .replace('<span class="brand-text">BlueChat</span>', `<span class="brand-text">${escapeAttr(APP_NAME)}</span>`)
-    .replace('<span class="login-wordmark">BlueChat</span>', `<span class="login-wordmark">${escapeAttr(APP_NAME)}</span>`)
-    .replace('<span class="login-app-name">BlueChat</span>', `<span class="login-app-name">${escapeAttr(APP_NAME)}</span>`)
-    .replace('name="apple-mobile-web-app-title" content="BlueChat"', `name="apple-mobile-web-app-title" content="${escapeAttr(APP_NAME)}"`);
+    .replace('<title>B2Chat</title>', `<title>${escapeAttr(APP_NAME)}</title>`)
+    .replace('<span class="brand-text">B2Chat</span>', `<span class="brand-text">${escapeAttr(APP_NAME)}</span>`)
+    .replace('<span class="login-wordmark">B2Chat</span>', `<span class="login-wordmark">${escapeAttr(APP_NAME)}</span>`)
+    .replace('<span class="login-app-name">B2Chat</span>', `<span class="login-app-name">${escapeAttr(APP_NAME)}</span>`)
+    .replace('name="apple-mobile-web-app-title" content="B2Chat"', `name="apple-mobile-web-app-title" content="${escapeAttr(APP_NAME)}"`);
   res.set('Content-Security-Policy', pageCsp(html)).type('html').send(html);
 });
 
@@ -523,8 +523,8 @@ app.patch('/api/profile', requireAuth, async (req, res) => {
 app.use(['/api/auth/change-password', '/api/users'], (req, res, next) => {
   const main = authMirrorOf();
   if (!main || req.method === 'GET') return next();
-  const host = main.replace(/^https?:\/\//, '');
-  res.status(409).json({ success: false, message: `Los usuarios y contraseñas se gestionan en ${host}. Cámbialo allí y aquí se actualiza en un minuto.`, error: `Los usuarios y contraseñas se gestionan en ${host}.` });
+  const error = 'Los usuarios y contraseñas se gestionan en el VPS principal.';
+  res.status(409).json({ success: false, message: `${error} Elígelo en «Ejecutar en», cámbialo allí y aquí se actualiza en un minuto.`, error });
 });
 
 app.post('/api/auth/change-password', requireAuthAllowDefault, (req, res) => {
@@ -919,7 +919,7 @@ app.get('/api/push/key', requireAuth, (req, res) => {
 
 app.post('/api/push/subscribe', requireAuth, (req, res) => {
   try {
-    addSubscription(req.user.username, req.body?.subscription);
+    addSubscription(req.user.username, req.body?.subscription, req.body?.vps);
     res.json({ success: true });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });

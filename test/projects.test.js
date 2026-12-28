@@ -71,7 +71,7 @@ test('proyectos: solo las tareas con acciones pueden crear proyectos', async () 
   unregisterTask(reviewer);
 });
 
-test('proyectos: el servidor MCP ofrece create_project y llama a BlueChat', async () => {
+test('proyectos: el servidor MCP ofrece create_project y llama a B2Chat', async () => {
   const calls = [];
   const server = http.createServer((req, res) => {
     let body = '';

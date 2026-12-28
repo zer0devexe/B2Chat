@@ -1,13 +1,13 @@
 import { renderMarkdown, escapeHtml } from './markdown.js?v=pdf-download-2';
-import { renderServerSwitch } from './servers.js?v=2';
+import { currentServer, onLoadedServer, renderServerSwitch, serverChanged, TOKEN_KEY, vpsPath } from './servers.js?v=4';
 import { PROJECT_ICONS, PROJECT_COLORS, projectIconSvg } from './projectIcons.js?v=2';
 import { createGeminiAuthUI } from './geminiAuth.js?v=1';
 
 // ==========================================================================
-// BlueChat - Cliente web propio con Auth .env e Historial
+// B2Chat - Cliente web propio con Auth .env e Historial
 // ==========================================================================
 
-let authToken = localStorage.getItem('bluechat_token') || null;
+let authToken = localStorage.getItem(TOKEN_KEY) || null;
 let currentUsername = localStorage.getItem('bluechat_user') || 'admin';
 // Rol, modos y carpetas permitidas del usuario (los envía el servidor)
 let currentUser = null;
@@ -271,10 +271,22 @@ function setCurrentUsername(name) {
 }
 
 function clearAuthToken() {
-  localStorage.removeItem('bluechat_token');
+  // Otra pestaña cambió de VPS: el rechazo viene del otro servidor y esta sesión sigue siendo válida
+  if (serverChanged()) {
+    location.reload();
+    return;
+  }
+  localStorage.removeItem(TOKEN_KEY);
   authToken = null;
   identityProfile = null;
   providerUsageData = null;
+}
+
+// Otra pestaña cambió de VPS: hay que iniciar sesión en el elegido ahora, con su propia clave
+function reloadIfServerChanged() {
+  if (!serverChanged()) return false;
+  location.reload();
+  return true;
 }
 
 function showLogin() {
@@ -380,6 +392,7 @@ function postConnect(action, payload = {}) {
 }
 
 connectGoogle.addEventListener('click', async () => {
+  if (reloadIfServerChanged()) return;
   connectAttempt = null;
   connectGoogle.disabled = true;
   connectInstructions.hidden = true;
@@ -390,7 +403,9 @@ connectGoogle.addEventListener('click', async () => {
     const attempt = await response.json();
     connectAttempt = attempt;
     document.getElementById('connect-code').value = attempt.code;
-    connectLaunch.href = '/api/connect/google?id=' + encodeURIComponent(attempt.id);
+    // En Android se abre en el navegador, que no comparte la cookie: el enlace lleva el VPS
+    const vps = currentServer()?.id;
+    connectLaunch.href = '/api/connect/google?id=' + encodeURIComponent(attempt.id) + (vps ? '&vps=' + vps : '');
     if (window.BlueChatAndroid) connectLaunch.target = '_self';
     connectInstructions.hidden = false;
     connectGoogle.textContent = 'Generar otro código';
@@ -413,15 +428,15 @@ connectLaunch.addEventListener('click', async event => {
   try {
     while (connectAttempt === attempt) {
       await new Promise(resolve => setTimeout(resolve, 2000));
-      if (connectAttempt !== attempt) return;
+      if (connectAttempt !== attempt || reloadIfServerChanged()) return;
       const response = await postConnect('complete', { id: attempt.id, secret: attempt.secret });
       if (response.status === 202) continue;
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (connectAttempt !== attempt || authToken) return;
+      if (connectAttempt !== attempt || authToken || reloadIfServerChanged()) return;
       authToken = data.token;
       setCurrentUsername(data.username);
-      localStorage.setItem('bluechat_token', authToken);
+      localStorage.setItem(TOKEN_KEY, authToken);
       connectInstructions.hidden = true;
       connectStatus.textContent = '';
       connectGoogle.textContent = 'Continuar con Google';
@@ -480,6 +495,7 @@ loginPassword.addEventListener('keyup', updateLoginCaps);
 
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (reloadIfServerChanged()) return;
   loginError.style.display = 'none';
 
   const username = loginUsername.value.trim();
@@ -497,10 +513,11 @@ loginForm.addEventListener('submit', async (e) => {
     });
     const data = await res.json();
 
+    if (reloadIfServerChanged()) return;
     if (data.success) {
       authToken = data.token;
       setCurrentUsername(data.username);
-      localStorage.setItem('bluechat_token', authToken);
+      localStorage.setItem(TOKEN_KEY, authToken);
       loginPassword.value = '';
       if (data.mustChangePassword) {
         pendingLoginPassword = password;
@@ -523,14 +540,16 @@ loginForm.addEventListener('submit', async (e) => {
 
 btnLogout.addEventListener('click', async () => {
   // Este dispositivo deja de recibir avisos de la cuenta que cierra sesión
-  await disablePush().catch(() => {});
-  try {
+  await onLoadedServer(async () => {
+    await disablePush().catch(() => {});
     await fetch('/api/auth/logout', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${authToken}` }
     });
-  } catch (e) {}
+  }).catch(() => {});
 
+  // Salir borra siempre la sesión de esta pestaña, aunque otra haya cambiado de VPS
+  localStorage.removeItem(TOKEN_KEY);
   clearAuthToken();
   showLogin();
 });
@@ -632,7 +651,7 @@ messagesContainer.addEventListener('click', async event => {
   try { filePath = decodeURIComponent(href.replace(/^(file:\/\/|sandbox:)/i, '')); }
   catch { return; }
   event.preventDefault();
-  // Se abre dentro de BlueChat; lo que no tiene vista previa se descarga
+  // Se abre dentro de B2Chat; lo que no tiene vista previa se descarga
   const file = chatFileFromPath(filePath);
   openLibraryFile(file, { download: !file.kind });
 });
@@ -895,7 +914,7 @@ function updateWorkspaceUI(wsPath) {
 // ==========================================================================
 // 3. Historial de Sesiones & Conversaciones
 // ==========================================================================
-// Ventana propia de BlueChat para pedir un texto o confirmar (en lugar de prompt/confirm del navegador)
+// Ventana propia de B2Chat para pedir un texto o confirmar (en lugar de prompt/confirm del navegador)
 function bcDialog({ title, message = '', input = null, confirmText = 'Aceptar', cancelText = 'Cancelar', danger = false, icon = null } = {}) {
   return new Promise((resolve) => {
     const layer = document.createElement('div');
@@ -2554,7 +2573,7 @@ function handleSlashStatus() {
     <div class="interactive-card">
       <div class="interactive-card-title">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-        <span>Estado del Sistema BlueChat</span>
+        <span>Estado del Sistema B2Chat</span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-top:10px; font-size:0.82rem;">
         <div style="background:var(--bg-input); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
@@ -4591,7 +4610,7 @@ function renderProviderUsage() {
     const windows = [['Sesión', quota.session], ['Semana', quota.weekly]].filter(([, value]) => value);
     const limits = quota.available ? windows.map(([label, value]) => quotaBarHtml(label, value)).join('') : `<p>${escapeHtml(quota.message)}</p>`;
     const tokens = usage.tokensAvailable ? `${formatTokens(usage.totalTokens)} tokens` : 'tokens no disponibles';
-    return `<article class="provider-usage-card"><h4>${escapeHtml(provider.name)} <small>${escapeHtml(provider.cli)}</small></h4>${limits}${quota.scopeLabel ? `<p>${escapeHtml(quota.scopeLabel)}</p>` : ''}<p>Tu uso en BlueChat: ${usage.responses} ejecuciones (incluye revisiones) · ${tokens}</p>${usage.note ? `<p>${escapeHtml(usage.note)}</p>` : ''}</article>`;
+    return `<article class="provider-usage-card"><h4>${escapeHtml(provider.name)} <small>${escapeHtml(provider.cli)}</small></h4>${limits}${quota.scopeLabel ? `<p>${escapeHtml(quota.scopeLabel)}</p>` : ''}<p>Tu uso en B2Chat: ${usage.responses} ejecuciones (incluye revisiones) · ${tokens}</p>${usage.note ? `<p>${escapeHtml(usage.note)}</p>` : ''}</article>`;
   }).join('');
 }
 
@@ -5446,6 +5465,7 @@ function setupShell() {
 
   bindDropdown('dropdown-user', 'btn-sidebar-user-pill', () => { loadPlanLimits(); renderServerSwitch(document.getElementById('user-server-switch')); });
   renderServerSwitch(document.getElementById('login-server-switch'));
+  renderServerSwitch(document.getElementById('force-password-server-switch'));
   document.getElementById('btn-edit-display-name')?.addEventListener('click', openPersonalizeModal);
   document.getElementById('user-plan-limits')?.addEventListener('click', openUsageModal);
   document.getElementById('plan-chip')?.addEventListener('click', openUsageModal);
@@ -5902,7 +5922,12 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('/sw.js').catch(err => console.warn('Service worker no registrado:', err));
   // Tocar una notificación con la app ya abierta
   navigator.serviceWorker.addEventListener('message', (event) => {
-    if (event.data?.type === 'open_session' && event.data.sessionId && authToken) openSession(event.data.sessionId);
+    const { type, sessionId, vps } = event.data || {};
+    if (type !== 'open_session' || !sessionId) return;
+    // El aviso puede venir del otro VPS: esa conversación solo existe allí
+    const here = currentServer()?.id;
+    if (vps && here && (vps !== here || serverChanged())) location.assign(vpsPath(vps, sessionId));
+    else if (authToken) openSession(sessionId);
   });
 }
 
@@ -5960,7 +5985,7 @@ async function enablePush() {
   const res = await authFetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription: sub.toJSON() })
+    body: JSON.stringify({ subscription: sub.toJSON(), vps: currentServer()?.id })
   });
   if (!res.ok) throw new Error('El servidor no ha aceptado la suscripción');
 }
@@ -5991,22 +6016,22 @@ async function renderAppModal() {
   const versionSection = document.getElementById('app-version-section');
   const appVersion = inAndroidApp() && typeof window.BlueChatAndroid.appVersion === 'function' ? window.BlueChatAndroid.appVersion() : '';
   if (versionSection) versionSection.hidden = !appVersion;
-  if (appVersion) document.getElementById('app-version-hint').textContent = `Tienes BlueChat ${appVersion} para Android. Mira qué hay de nuevo y actualiza la app desde aquí.`;
+  if (appVersion) document.getElementById('app-version-hint').textContent = `Tienes B2Chat ${appVersion} para Android. Mira qué hay de nuevo y actualiza la app desde aquí.`;
   if (inAndroidApp()) {
     installHint.textContent = 'Estás usando la app de Android, conectada a este servidor.';
     installBtn.textContent = 'Cambiar de servidor';
     installBtn.dataset.action = 'change-server';
     installBtn.hidden = false;
-    pushHint.innerHTML = 'La app de Android no recibe notificaciones push. Si quieres los avisos, instala BlueChat desde <strong>Chrome</strong> (menú ⋮ → <em>Instalar aplicación</em>).';
+    pushHint.innerHTML = 'La app de Android no recibe notificaciones push. Si quieres los avisos, instala B2Chat desde <strong>Chrome</strong> (menú ⋮ → <em>Instalar aplicación</em>).';
     pushBtn.hidden = true;
     return;
   }
   if (!window.isSecureContext) {
-    installHint.innerHTML = 'Para instalarla hace falta abrir BlueChat por <strong>HTTPS</strong>. Instálala en el servidor con <code>bash deploy/install-linux.sh --tailscale</code> y entra por la dirección <code>https://…ts.net</code>.';
+    installHint.innerHTML = 'Para instalarla hace falta abrir B2Chat por <strong>HTTPS</strong>. Instálala en el servidor con <code>bash deploy/install-linux.sh --tailscale</code> y entra por la dirección <code>https://…ts.net</code>.';
   } else if (isStandalone()) {
     installHint.textContent = 'Ya la estás usando como app instalada.';
   } else if (deferredInstallPrompt) {
-    installHint.textContent = 'Añade BlueChat a tu pantalla de inicio: se abre a pantalla completa, como una app más.';
+    installHint.textContent = 'Añade B2Chat a tu pantalla de inicio: se abre a pantalla completa, como una app más.';
     installBtn.hidden = false;
   } else if (isIos()) {
     installHint.innerHTML = 'En Safari, toca <strong>Compartir</strong> y después <strong>Añadir a pantalla de inicio</strong>. En iPhone las notificaciones solo funcionan desde la app instalada.';
