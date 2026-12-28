@@ -162,7 +162,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Preparar la app
         run: bash packaging/stage-app.sh "$PWD/dist/stage"
-      - name: Construir BlueChat.app y el .dmg
+      - name: Construir B2Chat.app y el .dmg
         run: |
           # hdiutil a veces falla en los runners con «Resource busy»: reintentar
           for i in 1 2 3; do bash packaging/macos/build-dmg.sh "${{ needs.version.outputs.version }}" "$PWD/dist/stage" "$PWD/dist/out" && break; sleep 10; done
@@ -173,8 +173,8 @@ jobs:
           hdiutil attach "$(ls dist/out/*.dmg)" -mountpoint "$MOUNT" -nobrowse
           # Limpiar también si la firma o el smoke test fallan, conservando su error.
           trap 'hdiutil detach -force "$MOUNT" || true' EXIT
-          RES="$MOUNT/BlueChat.app/Contents/Resources"
-          codesign --verify "$MOUNT/BlueChat.app"
+          RES="$MOUNT/B2Chat.app/Contents/Resources"
+          codesign --verify "$MOUNT/B2Chat.app"
           bash packaging/smoke-test.sh "$RES/runtime/node" "$RES/app"
           detached=0
           for attempt in 1 2 3; do
@@ -227,7 +227,7 @@ jobs:
         run: |
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           mkdir -p dist/out
-          cp packaging/android/app/build/outputs/apk/release/app-release.apk "dist/out/BlueChat-${{ needs.version.outputs.version }}.apk"
+          cp packaging/android/app/build/outputs/apk/release/app-release.apk "dist/out/B2Chat-${{ needs.version.outputs.version }}.apk"
           "$APKSIGNER" verify --print-certs dist/out/*.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

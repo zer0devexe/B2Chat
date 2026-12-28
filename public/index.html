@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>BlueChat</title>
+  <title>B2Chat</title>
   <meta name="description" content="Claude, ChatGPT y Gemini desde el navegador y el móvil">
   <meta name="theme-color" content="#fafafa">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=5">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=5">
-  <meta name="apple-mobile-web-app-title" content="BlueChat">
-  <link rel="manifest" href="manifest.json?v=5">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=6">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=6">
+  <meta name="apple-mobile-web-app-title" content="B2Chat">
+  <link rel="manifest" href="manifest.json?v=7">
 
   <!-- Tema, acento y fuente guardados: se aplican antes de pintar para evitar parpadeos -->
   <script>
@@ -108,8 +108,8 @@
 
   <dialog class="connect-dialog" id="connect-dialog" aria-labelledby="connect-dialog-title">
     <h2 id="connect-dialog-title">Conectar móvil</h2>
-    <p>Escanea el QR en BlueChat para Android y entra con la misma cuenta.</p>
-    <img id="connect-qr" width="240" height="240" alt="QR con la dirección del servidor BlueChat" hidden>
+    <p>Escanea el QR en B2Chat para Android y entra con la misma cuenta.</p>
+    <img id="connect-qr" width="240" height="240" alt="QR con la dirección del servidor B2Chat" hidden>
     <p id="connect-server-url"></p>
     <p id="connect-qr-status" role="status"></p>
     <form method="dialog"><button type="submit" class="btn-login">Cerrar</button></form>
@@ -131,8 +131,8 @@
       <div class="login-grain"></div>
       <div class="login-hero-content">
         <div class="login-hero-brand">
-          <img class="login-hero-logo" src="/logo-mark.png?v=1" alt="">
-          <span class="login-wordmark">BlueChat</span>
+          <img class="login-hero-logo" src="/logo-mark.png?v=2" alt="">
+          <span class="login-wordmark">B2Chat</span>
         </div>
         <p class="login-hero-desc">Claude, ChatGPT y Gemini trabajando en tus proyectos. Empieza en el navegador y sigue desde el móvil, con las mismas conversaciones.</p>
       </div>
@@ -141,13 +141,13 @@
     <div class="login-panel">
     <div class="login-card" id="login-card">
       <div class="login-mobile-brand">
-        <img src="/logo-mark.png?v=1" alt="">
+        <img src="/logo-mark.png?v=2" alt="">
       </div>
       <p class="login-greeting" id="login-greeting">Hola de nuevo</p>
       <h1 class="login-title">Entra a tu <span class="login-title-accent">espacio</span></h1>
-      <p class="login-desc">Sigue con tus conversaciones y proyectos en <span class="login-app-name">BlueChat</span>.</p>
+      <p class="login-desc">Sigue con tus conversaciones y proyectos en <span class="login-app-name">B2Chat</span>.</p>
 
-      <section class="connect-login" id="connect-login" hidden aria-label="BlueChat Connect">
+      <section class="connect-login" id="connect-login" hidden aria-label="B2Chat Connect">
         <button type="button" class="btn-login" id="connect-google">Continuar con Google</button>
         <div class="connect-instructions" id="connect-instructions" hidden>
           <p>Introduce este código en la pestaña de verificación.</p>
@@ -183,7 +183,7 @@
         </button>
       </form>
       <div class="login-servers">
-        <div class="server-section-label">Servidor</div>
+        <div class="server-section-label">Ejecutar en</div>
         <div class="server-switch" id="login-server-switch"></div>
       </div>
 
@@ -228,7 +228,7 @@
     <!-- Columna de iconos (siempre visible en escritorio) -->
     <nav class="side-rail" id="side-rail" aria-label="Accesos rápidos">
       <button type="button" class="rail-btn rail-logo" data-rail="toggle" title="Abrir o cerrar la barra lateral" aria-label="Abrir o cerrar la barra lateral">
-        <img class="raptor-mark" src="/logo-mark.png?v=1" alt="">
+        <img class="raptor-mark" src="/logo-mark.png?v=2" alt="">
         <svg class="rail-logo-hover"><use href="#i-panel-open"/></svg>
       </button>
       <button type="button" class="rail-btn" data-rail="new" title="Nuevo chat" aria-label="Nuevo chat"><svg><use href="#i-compose"/></svg></button>
@@ -242,8 +242,8 @@
     <!-- Barra lateral -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-head">
-        <span class="brand-mark brand-logo"><img class="raptor-mark" src="/logo-mark.png?v=1" alt=""></span>
-        <span class="brand-text">BlueChat</span>
+        <span class="brand-mark brand-logo"><img class="raptor-mark" src="/logo-mark.png?v=2" alt=""></span>
+        <span class="brand-text">B2Chat</span>
         <span class="sidebar-head-actions">
           <button type="button" class="icon-btn" id="btn-sidebar-search" title="Buscar chats" aria-label="Buscar chats"><svg><use href="#i-search"/></svg></button>
           <button type="button" class="icon-btn" id="btn-collapse-sidebar" title="Cerrar barra lateral" aria-label="Cerrar barra lateral">
@@ -320,7 +320,7 @@
 
           <div class="dropdown-menu user-menu" id="menu-user" role="menu">
             <div class="user-menu-email" id="user-menu-email"></div>
-            <div class="server-section-label">Servidor</div>
+            <div class="server-section-label">Ejecutar en</div>
             <div class="server-switch" id="user-server-switch"></div>
             <button type="button" class="menu-row" id="btn-user-personalize">
               <svg><use href="#i-sliders"/></svg><span>Personalizar</span>
@@ -406,7 +406,7 @@
         </div>
         <div class="empty-state" id="empty-state">
           <h1 class="empty-greeting">
-            <span class="greeting-mark brand-logo"><img class="raptor-mark" src="/logo-mark.png?v=1" alt=""></span>
+            <span class="greeting-mark brand-logo"><img class="raptor-mark" src="/logo-mark.png?v=2" alt=""></span>
             <span class="greeting-mark greeting-mark-incognito"><svg><use href="#i-ghost"/></svg></span>
             <span id="greeting-text">¿En qué estamos pensando?</span>
           </h1>
@@ -708,7 +708,7 @@
         <section id="server-tools" hidden aria-labelledby="server-tools-title">
           <h3 id="server-tools-title">Herramientas del servidor</h3>
           <p id="codex-auth-settings-notice" role="status" hidden><strong>Reconecta ChatGPT.</strong> Ejecuta el comando de inicio de sesión de Codex en el servidor y pulsa «Comprobar conexiones».</p>
-          <p>Inicia sesión por SSH con el usuario que ejecuta BlueChat.</p>
+          <p>Inicia sesión por SSH con el usuario que ejecuta B2Chat.</p>
           <ul id="server-tools-list"></ul>
           <button type="button" class="btn-secondary-dark" id="btn-refresh-server-tools">Comprobar conexiones</button>
           <p id="server-tools-status" role="status"></p>

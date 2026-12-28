@@ -1,7 +1,7 @@
 // Servidor MCP mínimo (stdio, sin dependencias) que Claude Code usa como --permission-prompt-tool.
 // Cuando el CLI necesita permiso para una herramienta, llama a `approve`; aquí se reenvía la petición
-// al servidor de BlueChat, que la muestra en la web y espera la respuesta del usuario.
-// Con BLUECHAT_ACTION_URL también ofrece herramientas de BlueChat al modelo, como `create_project`.
+// al servidor de B2Chat, que la muestra en la web y espera la respuesta del usuario.
+// Con BLUECHAT_ACTION_URL también ofrece herramientas de B2Chat al modelo, como `create_project`.
 import http from 'http';
 import readline from 'readline';
 
@@ -14,7 +14,7 @@ const SECRET_ENABLED = process.env.BLUECHAT_SECRET_ENABLED === '1';
 
 const TOOL = {
   name: 'approve',
-  description: 'Uso interno de BlueChat: pide al usuario permiso para ejecutar una herramienta. No lo llames directamente.',
+  description: 'Uso interno de B2Chat: pide al usuario permiso para ejecutar una herramienta. No lo llames directamente.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -42,7 +42,7 @@ const SECRET_TOOL = {
 
 const PROJECT_TOOL = {
   name: 'create_project',
-  description: 'Crea un proyecto nuevo de BlueChat y mueve esta conversación a él. Úsala cuando el usuario pida crear algo nuevo '
+  description: 'Crea un proyecto nuevo de B2Chat y mueve esta conversación a él. Úsala cuando el usuario pida crear algo nuevo '
     + '(una app, una web, un juego…) y la conversación no esté ya en la carpeta de proyecto adecuada. Sin `folder` crea una '
     + 'carpeta nueva en la carpeta de proyectos con git, README.md y un primer commit; con `folder` usa esa carpeta existente. '
     + 'Devuelve la ruta del proyecto: a partir de ahí trabaja en ella con rutas absolutas (y cd en la terminal).',
@@ -73,7 +73,7 @@ function postJson(url, payload) {
       res.setEncoding('utf-8');
       res.on('data', (chunk) => { data += chunk; });
       res.on('end', () => {
-        try { resolve(JSON.parse(data)); } catch { reject(new Error('Respuesta no válida del servidor de BlueChat.')); }
+        try { resolve(JSON.parse(data)); } catch { reject(new Error('Respuesta no válida del servidor de B2Chat.')); }
       });
     });
     req.on('error', reject);
@@ -92,7 +92,7 @@ async function createProject(args) {
 function askServer(payload) {
   return new Promise((resolve) => {
     const deny = (message) => resolve({ behavior: 'deny', message });
-    if (!CALLBACK_URL || !SECRET) return deny('BlueChat no ha configurado el puente de permisos.');
+    if (!CALLBACK_URL || !SECRET) return deny('B2Chat no ha configurado el puente de permisos.');
 
     const body = JSON.stringify(payload);
     const req = http.request(CALLBACK_URL, {
@@ -114,10 +114,10 @@ function askServer(payload) {
         } catch {
           // respuesta no válida: se deniega abajo
         }
-        deny('Respuesta no válida del servidor de BlueChat.');
+        deny('Respuesta no válida del servidor de B2Chat.');
       });
     });
-    req.on('error', (err) => deny(`No se pudo contactar con BlueChat: ${err.message}`));
+    req.on('error', (err) => deny(`No se pudo contactar con B2Chat: ${err.message}`));
     req.end(body);
   });
 }

@@ -33,7 +33,7 @@ function googleEnabled() {
 
 function browserPage(res, body) {
   return res.set('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-    .type('html').send('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlueChat Connect</title><main><h1>BlueChat Connect</h1>' + body + '</main></html>');
+    .type('html').send('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B2Chat Connect</title><main><h1>B2Chat Connect</h1>' + body + '</main></html>');
 }
 
 router.use((req, res, next) => {
@@ -91,7 +91,7 @@ router.get('/callback', async (req, res) => {
   const { state, code } = req.query;
   const attempt = browserAttempt(req, state);
   if (!attempt || attempt.exchange || typeof code !== 'string') {
-    return browserPage(res.status(400), '<p>Inicia de nuevo la conexión desde BlueChat.</p>');
+    return browserPage(res.status(400), '<p>Inicia de nuevo la conexión desde B2Chat.</p>');
   }
   attempt.exchange = true;
   try {
@@ -120,12 +120,12 @@ router.get('/callback', async (req, res) => {
       throw new Error('Perfil sin verificar');
     }
     attempt.identity = { sub, email };
-    return browserPage(res, '<p>Escribe el código que ves en tu propia pantalla de BlueChat.</p>' +
+    return browserPage(res, '<p>Escribe el código que ves en tu propia pantalla de B2Chat.</p>' +
       '<form method="post" action="/api/connect/confirm"><input type="hidden" name="id" value="' + state +
       '"><label>Código <input name="code" inputmode="numeric" pattern="[0-9]{6}" required></label> <button>Confirmar</button></form>');
   } catch {
     pending.delete(state);
-    return browserPage(res.status(400), '<p>No se pudo verificar la cuenta de Google. Vuelve a BlueChat e inténtalo otra vez.</p>');
+    return browserPage(res.status(400), '<p>No se pudo verificar la cuenta de Google. Vuelve a B2Chat e inténtalo otra vez.</p>');
   }
 });
 
@@ -134,11 +134,11 @@ router.post('/confirm', express.urlencoded({ extended: false, limit: '1kb' }), (
   const attempt = browserAttempt(req, id);
   if (!attempt?.identity || attempt.code !== code) {
     if (attempt) pending.delete(id);
-    return browserPage(res.status(400), '<p>Código inválido. Inicia de nuevo la conexión desde BlueChat.</p>');
+    return browserPage(res.status(400), '<p>Código inválido. Inicia de nuevo la conexión desde B2Chat.</p>');
   }
   attempt.confirmed = true;
   res.clearCookie('bluechat_connect', { path: '/api/connect', secure: true, httpOnly: true, sameSite: 'lax' });
-  return browserPage(res, '<p>Cuenta verificada. Cierra esta pestaña y vuelve a BlueChat.</p>');
+  return browserPage(res, '<p>Cuenta verificada. Cierra esta pestaña y vuelve a B2Chat.</p>');
 });
 
 router.post('/complete', (req, res) => {

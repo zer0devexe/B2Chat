@@ -17,7 +17,7 @@ const REGISTRY = process.env.BLUECHAT_NPM_REGISTRY || 'https://registry.npmjs.or
 export const TOOLS_DIR = path.join(DATA_DIR, 'tools');
 const isWin = process.platform === 'win32';
 
-// Versiones probadas con BlueChat: las de package.json (optionalDependencies)
+// Versiones probadas con B2Chat: las de package.json (optionalDependencies)
 function pinnedVersions() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf-8'));

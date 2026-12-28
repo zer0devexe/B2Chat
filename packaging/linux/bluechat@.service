@@ -1,5 +1,5 @@
 [Unit]
-Description=BlueChat para el usuario %i
+Description=B2Chat para el usuario %i
 After=network-online.target
 Wants=network-online.target
 

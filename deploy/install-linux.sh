@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala BlueChat como servicio de systemd en un servidor Linux (VPS, Raspberry, PC por SSH).
+# Instala B2Chat como servicio de systemd en un servidor Linux (VPS, Raspberry, PC por SSH).
 # El servidor arranca solo al encender la máquina y sigue funcionando aunque cierres la sesión SSH.
 #
 # Uso (desde la carpeta del proyecto, con tu usuario normal, no root):
@@ -53,7 +53,7 @@ say "Creando el servicio $SERVICE"
 SERVICE_PATH="$(dirname "$NODE_BIN"):$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null <<EOF
 [Unit]
-Description=BlueChat (orquestador de agentes para escritorio, web y móvil)
+Description=B2Chat (orquestador de agentes para escritorio, web y móvil)
 After=network-online.target
 Wants=network-online.target
 
@@ -90,7 +90,7 @@ sleep 1
 systemctl is-active --quiet "$SERVICE" || { sudo journalctl -u "$SERVICE" -n 30 --no-pager; fail "El servicio no ha arrancado."; }
 
 echo
-say "BlueChat está en marcha como servicio"
+say "B2Chat está en marcha como servicio"
 if (( USE_TAILSCALE )); then
   echo "    Abre en el móvil (con Tailscale activo): https://$TS_NAME"
 else

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Arranca el servidor de BlueChat.app en segundo plano y escribe su PID (lo usa el applet para
+# Arranca el servidor de B2Chat.app en segundo plano y escribe su PID (lo usa el applet para
 # detenerlo al salir). Si ya está en marcha, solo abre el navegador. Datos en ~/Library/Application Support.
 RES="$(cd "$(dirname "$0")" && pwd)"
 SUP="$HOME/Library/Application Support/BlueChat"

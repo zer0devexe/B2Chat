@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construye BlueChat.app y el .dmg en macOS a partir de la carpeta de stage-app.sh.
+# Construye B2Chat.app y el .dmg en macOS a partir de la carpeta de stage-app.sh.
 # Uso: bash packaging/macos/build-dmg.sh <versión> <carpeta stage> <salida>
 set -euo pipefail
 
@@ -7,7 +7,7 @@ VERSION="$1"; STAGE="$2"; OUT="$3"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCH="$(uname -m)"
 WORK="$(mktemp -d)"
-APP="$WORK/BlueChat.app"
+APP="$WORK/B2Chat.app"
 
 # Applet que se queda abierto (-s) para poder detener el servidor al salir
 osacompile -s -o "$APP" "$HERE/BlueChat.applescript"
@@ -28,8 +28,8 @@ done
 iconutil -c icns "$ICONSET" -o "$RES/applet.icns"
 
 PLIST="$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName BlueChat" "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string BlueChat" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleName B2Chat" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string B2Chat" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string es.zer0dev.bluechat" "$PLIST" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier es.zer0dev.bluechat" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $VERSION" "$PLIST" 2>/dev/null \
@@ -45,5 +45,5 @@ mkdir -p "$DMG_DIR"
 mv "$APP" "$DMG_DIR/"
 ln -s /Applications "$DMG_DIR/Aplicaciones"
 mkdir -p "$OUT"
-hdiutil create -volname "BlueChat $VERSION" -srcfolder "$DMG_DIR" -ov -format UDZO "$OUT/BlueChat-${VERSION}-${ARCH}.dmg"
-echo "Disco: $OUT/BlueChat-${VERSION}-${ARCH}.dmg"
+hdiutil create -volname "B2Chat $VERSION" -srcfolder "$DMG_DIR" -ov -format UDZO "$OUT/B2Chat-${VERSION}-${ARCH}.dmg"
+echo "Disco: $OUT/B2Chat-${VERSION}-${ARCH}.dmg"

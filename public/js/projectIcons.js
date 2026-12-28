@@ -1,4 +1,4 @@
-// Iconos y colores para los proyectos (trazos de 24×24, como el resto de iconos de BlueChat)
+// Iconos y colores para los proyectos (trazos de 24×24, como el resto de iconos de B2Chat)
 export const PROJECT_ICONS = {
   folder: '<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   code: '<path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13"/>',

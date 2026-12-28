@@ -1,10 +1,10 @@
-![BlueChat · Agentes en tu navegador y tu móvil](docs/screenshots/bluechat-banner.png)
+![B2Chat · Agentes en tu navegador y tu móvil](docs/screenshots/bluechat-banner.png)
 
-BlueChat reúne Claude Code, Codex y Gemini CLI en un servidor que puedes alojar en tu PC o VPS. Accede a las mismas conversaciones desde la web y el móvil.
+B2Chat reúne Claude Code, Codex y Gemini CLI en un servidor que puedes alojar en tu PC o VPS. Accede a las mismas conversaciones desde la web y el móvil.
 
-![BlueChat en el navegador y en una pantalla móvil](docs/screenshots/bluechat-demo.png)
+![B2Chat en el navegador y en una pantalla móvil](docs/screenshots/bluechat-demo.png)
 
-[BlueChat v2.13.2](https://github.com/zer0devexe/BlueChat/releases/tag/v2.13.2)
+[BlueChat v2.13.2](https://github.com/zer0devexe/B2Chat/releases/tag/v2.13.2)
 
 ## Empezar
 
@@ -25,6 +25,6 @@ Mientras Blue trabaja puedes seguir escribiendo: el mensaje queda en una cola en
 
 ## En el móvil
 
-Puedes instalar la web desde el menú del navegador o conectar la app de Android a la dirección de tu servidor. Con **BlueChat Connect** puedes vincular el móvil por QR e iniciar sesión con Google. Para activarlo, configura el origen HTTPS y el cliente OAuth en [.env.example](.env.example).
+Puedes instalar la web desde el menú del navegador o conectar la app de Android a la dirección de tu servidor. Con **B2Chat Connect** puedes vincular el móvil por QR e iniciar sesión con Google. Para activarlo, configura el origen HTTPS y el cliente OAuth en [.env.example](.env.example).
 
 [Licencia MIT](LICENSE)
