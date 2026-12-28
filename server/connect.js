@@ -57,7 +57,7 @@ router.post('/start', (_req, res) => {
   const id = random();
   const secret = random();
   const code = String(randomInt(100000, 1000000));
-  pending.set(id, { proof: digest(secret), code, verifier: random(), expires: Date.now() + TTL_MS });
+  pending.set(id, { id, proof: digest(secret), code, verifier: random(), expires: Date.now() + TTL_MS });
   return res.json({ id, secret, code });
 });
 
@@ -121,7 +121,7 @@ router.get('/callback', async (req, res) => {
     }
     attempt.identity = { sub, email };
     return browserPage(res, '<p>Escribe el código que ves en tu propia pantalla de B2Chat.</p>' +
-      '<form method="post" action="/api/connect/confirm"><input type="hidden" name="id" value="' + state +
+      '<form method="post" action="/api/connect/confirm"><input type="hidden" name="id" value="' + attempt.id +
       '"><label>Código <input name="code" inputmode="numeric" pattern="[0-9]{6}" required></label> <button>Confirmar</button></form>');
   } catch {
     pending.delete(state);
