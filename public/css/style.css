@@ -764,6 +764,11 @@ kbd {
   flex-shrink: 0;
 }
 
+/* El nombre de la familia: «B2» en el color del texto y el final en el de cada app */
+.brand-end { color: #1E63F0; }
+[data-theme="dark"] .brand-end { color: #6BA0FF; }
+.login-wordmark .brand-end { color: #8FB8FF; }
+
 .brand-text {
   font-family: var(--font-display);
   font-size: 1.3rem;
