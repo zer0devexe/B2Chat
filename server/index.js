@@ -195,8 +195,8 @@ function pageCsp(html) {
   return [
     "default-src 'self'",
     `script-src 'self' ${hashes.join(' ')}`.trim(),
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
     "img-src 'self' data: blob: https:",
     // 'self' ya incluye el WebSocket del propio servidor; la interfaz de escritorio lee las novedades de GitHub
     "connect-src 'self' https://api.github.com",

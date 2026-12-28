@@ -2304,7 +2304,7 @@ function showToast(message) {
       color: #f5f4f0;
       padding: 9px 18px;
       border-radius: 20px;
-      font-size: 0.82rem;
+      font-size:0.9rem;
       font-weight: 500;
       z-index: 10000;
       opacity: 0;
@@ -2405,10 +2405,10 @@ function handleSlashModel(arg) {
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2L13.7 8.3L20 7L15.8 12L20 17L13.7 15.7L12 22L10.3 15.7L4 17L8.2 12L4 7L10.3 8.3L12 2Z"/></svg>
             <span>Modelo activo actualizado</span>
           </div>
-          <div style="font-size:0.86rem; margin-top:4px;">
+          <div style="font-size:0.94rem; margin-top:4px;">
             Ahora estás usando <strong>${escapeHtml(found.name)}</strong> (${escapeHtml(found.tag || 'IA')}).
           </div>
-          <div style="font-size:0.78rem; color:var(--text-subtle); margin-top:4px;">
+          <div style="font-size:0.86rem; color:var(--text-subtle); margin-top:4px;">
             ${escapeHtml(found.desc || found.id)}
           </div>
         </div>
@@ -2426,9 +2426,9 @@ function handleSlashModel(arg) {
       <button type="button" class="interactive-btn ${isAct ? 'active' : ''}" data-model-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" data-tag="${escapeHtml(m.tag || '')}">
         <div style="display:flex; flex-direction:column; gap:2px; text-align:left;">
           <span style="font-weight:600;">${escapeHtml(m.name)}</span>
-          <span style="font-size:0.72rem; color:var(--text-subtle);">${escapeHtml(m.desc || m.id)}</span>
+          <span style="font-size:0.8rem; color:var(--text-subtle);">${escapeHtml(m.desc || m.id)}</span>
         </div>
-        <span class="model-badge-tag" style="display:inline-block; font-size:0.68rem; padding:2px 6px;">${escapeHtml(m.tag || 'IA')}</span>
+        <span class="model-badge-tag" style="display:inline-block; font-size:0.75rem; padding:2px 6px;">${escapeHtml(m.tag || 'IA')}</span>
       </button>
     `;
   });
@@ -2524,7 +2524,7 @@ function handleSlashMode(arg) {
           <span style="display:inline-flex; width:16px; height:16px; color:var(--claude-terracotta);">${info.icon}</span>
           <div style="display:flex; flex-direction:column; gap:2px; text-align:left;">
             <span style="font-weight:600;">${escapeHtml(info.label)}</span>
-            <span style="font-size:0.72rem; color:var(--text-subtle);">${escapeHtml(modeDescriptions[k] || '')}</span>
+            <span style="font-size:0.8rem; color:var(--text-subtle);">${escapeHtml(modeDescriptions[k] || '')}</span>
           </div>
         </div>
       </button>
@@ -2575,21 +2575,21 @@ function handleSlashStatus() {
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
         <span>Estado del Sistema B2Chat</span>
       </div>
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-top:10px; font-size:0.82rem;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-top:10px; font-size:0.9rem;">
         <div style="background:var(--bg-input); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
-          <div style="color:var(--text-subtle); font-size:0.72rem; text-transform:uppercase;">Carpeta de trabajo</div>
+          <div style="color:var(--text-subtle); font-size:0.8rem;">Carpeta de trabajo</div>
           <div style="font-weight:600; margin-top:3px; word-break:break-all;">${escapeHtml(currentWorkspace || 'No definida')}</div>
         </div>
         <div style="background:var(--bg-input); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
-          <div style="color:var(--text-subtle); font-size:0.72rem; text-transform:uppercase;">Modelo Activo</div>
+          <div style="color:var(--text-subtle); font-size:0.8rem;">Modelo Activo</div>
           <div style="font-weight:600; margin-top:3px; color:var(--claude-terracotta);">${escapeHtml(currentInfo.name)} <span class="model-badge-tag">${escapeHtml(currentInfo.tag || 'IA')}</span></div>
         </div>
         <div style="background:var(--bg-input); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
-          <div style="color:var(--text-subtle); font-size:0.72rem; text-transform:uppercase;">Modo de Permisos</div>
+          <div style="color:var(--text-subtle); font-size:0.8rem;">Modo de Permisos</div>
           <div style="font-weight:600; margin-top:3px;">${escapeHtml(modeInfo.label)}</div>
         </div>
         <div style="background:var(--bg-input); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
-          <div style="color:var(--text-subtle); font-size:0.72rem; text-transform:uppercase;">Modo Servidor & Clave</div>
+          <div style="color:var(--text-subtle); font-size:0.8rem;">Modo Servidor & Clave</div>
           <div style="font-weight:600; margin-top:3px;">Modo ${escapeHtml(appMode)} &bull; ${escapeHtml(keyStatusText)}</div>
         </div>
       </div>
@@ -2604,12 +2604,12 @@ function handleSlashHelp() {
       <div style="display:flex; justify-content:space-between; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--border-subtle); gap:12px;">
         <div>
           <div style="display:flex; align-items:center; gap:6px;">
-            <code style="color:var(--claude-terracotta); font-weight:600; font-size:0.86rem;">${escapeHtml(c.name)}</code>
-            ${c.hint ? `<span style="font-size:0.75rem; color:var(--text-subtle);">${escapeHtml(c.hint)}</span>` : ''}
+            <code style="color:var(--claude-terracotta); font-weight:600; font-size:0.94rem;">${escapeHtml(c.name)}</code>
+            ${c.hint ? `<span style="font-size:0.82rem; color:var(--text-subtle);">${escapeHtml(c.hint)}</span>` : ''}
           </div>
-          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(c.desc)}</div>
+          <div style="font-size:0.875rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(c.desc)}</div>
         </div>
-        <span class="slash-cmd-badge" style="font-size:0.7rem; padding:3px 8px;">${escapeHtml(c.badge)}</span>
+        <span class="slash-cmd-badge" style="font-size:0.77rem; padding:3px 8px;">${escapeHtml(c.badge)}</span>
       </div>
     `;
   });
@@ -2652,7 +2652,7 @@ async function saveSelectedWorkspaceDirect(path) {
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
             <span>Carpeta activa actualizada</span>
           </div>
-          <div style="font-size:0.86rem; margin-top:4px;">
+          <div style="font-size:0.94rem; margin-top:4px;">
             Nueva carpeta de trabajo: <code>${escapeHtml(data.workspace)}</code>
           </div>
         </div>
@@ -2685,7 +2685,7 @@ async function handleSlashSync() {
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
             <span>Modelos sincronizados con éxito</span>
           </div>
-          <div style="font-size:0.84rem; margin-top:4px;">
+          <div style="font-size:0.92rem; margin-top:4px;">
             Modelos actuales: ${data.models.map(m => escapeHtml(m.name)).join(', ')}.${data.removedCount ? ` Se han eliminado ${data.removedCount} modelos antiguos.` : ''} Disponibles con <code>/model</code> o en el selector superior.
           </div>
         </div>
@@ -2736,7 +2736,7 @@ async function sendPrompt(customPrompt, { skipPlanCheck = false, queued = null }
       adjustTextareaHeight();
       appendUserMsg(prompt);
       renderAssistantCard(`
-        <div style="color:var(--text-muted); font-size:0.86rem;">
+        <div style="color:var(--text-muted); font-size:0.94rem;">
           Comando desconocido <code>${escapeHtml(cmdName)}</code>. Escribe <code>/help</code> para ver los comandos disponibles.
         </div>
       `);
@@ -3297,7 +3297,7 @@ async function loadDirectory(targetPath) {
       foldersList.innerHTML = '';
 
       if (data.folders.length === 0) {
-        foldersList.innerHTML = '<div style="padding:8px; color:var(--text-subtle); font-size:0.8rem;">Sin subcarpetas</div>';
+        foldersList.innerHTML = '<div style="padding:8px; color:var(--text-subtle); font-size:0.875rem;">Sin subcarpetas</div>';
       }
 
       data.folders.forEach(f => {
@@ -3313,10 +3313,10 @@ async function loadDirectory(targetPath) {
         if (data.parent) loadDirectory(data.parent);
       };
     } else {
-      foldersList.innerHTML = `<div style="padding:8px; color:var(--danger-red); font-size:0.8rem;">${escapeHtml(data.error)}</div>`;
+      foldersList.innerHTML = `<div style="padding:8px; color:var(--danger-red); font-size:0.875rem;">${escapeHtml(data.error)}</div>`;
     }
   } catch (err) {
-    foldersList.innerHTML = '<div style="padding:8px; color:var(--danger-red); font-size:0.8rem;">Error al leer carpeta</div>';
+    foldersList.innerHTML = '<div style="padding:8px; color:var(--danger-red); font-size:0.875rem;">Error al leer carpeta</div>';
   }
 }
 
@@ -3623,8 +3623,8 @@ function renderSlashPopup(matches) {
     item.innerHTML = `
       <div class="slash-item-left">
         <span class="slash-cmd-name">${escapeHtml(cmd.name)}</span>
-        ${cmd.hint ? `<span class="slash-cmd-hint" style="color:var(--text-subtle);font-size:0.75rem;margin-left:4px;">${escapeHtml(cmd.hint)}</span>` : ''}
-        <span class="slash-cmd-desc" style="margin-left:8px;color:var(--text-muted);font-size:0.8rem;">${escapeHtml(cmd.desc)}</span>
+        ${cmd.hint ? `<span class="slash-cmd-hint" style="color:var(--text-subtle);font-size:0.82rem;margin-left:4px;">${escapeHtml(cmd.hint)}</span>` : ''}
+        <span class="slash-cmd-desc" style="margin-left:8px;color:var(--text-muted);font-size:0.875rem;">${escapeHtml(cmd.desc)}</span>
       </div>
       <span class="slash-cmd-badge">${escapeHtml(cmd.badge)}</span>
     `;

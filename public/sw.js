@@ -1,10 +1,13 @@
 // Service worker de B2Chat: hace la web instalable como app, la abre aunque no haya red
 // (con aviso de «sin conexión») y muestra las notificaciones push del servidor.
-const CACHE = 'bluechat-v70';
+const CACHE = 'bluechat-v72';
 const SHELL = [
   '/',
   '/css/style.css',
   '/js/app.js',
+  '/fonts/onest-latin.woff2',
+  '/fonts/unbounded-latin.woff2',
+  '/fonts/geist-mono-latin.woff2',
   '/manifest.json?v=7',
   '/favicon.svg?v=6',
   '/icon.svg?v=6',
