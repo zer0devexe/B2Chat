@@ -1,5 +1,5 @@
 /* ==========================================================================
-   BlueChat — Interfaz propia, neutra y monocroma
+   B2Chat — Interfaz propia, neutra y monocroma
    Temas: claro (por defecto) y oscuro · Acentos personalizables
    ========================================================================== */
 
@@ -38,7 +38,7 @@
   --text-dim: #62626c;
   --danger-text: #b42323;
 
-  /* Acento (azul BlueChat por defecto) */
+  /* Acento (azul B2Chat por defecto) */
   --accent: #1E63F0;
   --accent-strong: #1953cc;
   --accent-contrast: #ffffff;
@@ -6132,7 +6132,7 @@ igual en carpeta,
 }
 
 /* --------------------------------------------------------------------------
-   Cambio de servidor (BlueChat / BetaChat)
+   Elegir en qué VPS se ejecuta B2Chat
    -------------------------------------------------------------------------- */
 .server-section-label {
   padding: 8px 12px 4px;
@@ -6156,7 +6156,7 @@ igual en carpeta,
   color: #fff; font-weight: 700; font-size: .85rem;
   background: linear-gradient(135deg, #1e63f0, #22b8e6);
 }
-.server-dot-betachat { background: linear-gradient(135deg, #7c3aed, #ec4899); }
+.server-dot-vps2 { background: linear-gradient(135deg, #7c3aed, #ec4899); }
 .server-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .server-name { font-weight: 600; font-size: .9rem; }
 .server-desc { font-size: .74rem; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -6171,9 +6171,9 @@ igual en carpeta,
 .login-servers .server-switch { padding: 0; gap: 6px; }
 .login-servers .server-row { border: 1px solid var(--border); }
 
-/* Cada servidor con su dino: azul en BlueChat, morado en BetaChat */
+/* Cada VPS con su dino: azul en el principal, morado en el segundo */
 img.server-dot { display: block; object-fit: cover; background: #0b1220; padding: 0; }
-img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturate(1.4); }
+img.server-dot-vps2 { background: #0b1220; filter: hue-rotate(60deg) saturate(1.4); }
 
 /* Aviso de espacio aislado en el formulario de usuario */
 .sandbox-note {

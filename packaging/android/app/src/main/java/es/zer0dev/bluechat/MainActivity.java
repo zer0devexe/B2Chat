@@ -57,16 +57,16 @@ import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
 /**
- * App de Android de BlueChat: abre directamente el servidor de BlueChat (bluechat.zer0dev.es) a
- * pantalla completa, sin pedir la dirección. Desde la web se puede cambiar a otro servidor.
+ * App de Android de B2Chat: abre directamente el servidor de B2Chat (b2chat.zer0dev.es) a
+ * pantalla completa, sin pedir la dirección. Desde la web se elige en qué VPS se ejecuta.
  */
 public class MainActivity extends Activity {
     private static final String PREFS = "bluechat";
     private static final String KEY_SERVER = "server_url";
     /** Servidor al que se conecta la app sin preguntar */
-    private static final String DEFAULT_SERVER = "https://bluechat.zer0dev.es";
-    // Servidores de BlueChat: al tocar uno en la web se cambia dentro de la app y se recuerda
-    private static final String[] KNOWN_SERVERS = { "https://bluechat.zer0dev.es", "https://betachat.zer0dev.es" };
+    private static final String DEFAULT_SERVER = "https://b2chat.zer0dev.es";
+    // Direcciones antiguas: las que ya estaban guardadas pasan a la actual
+    private static final String[] OLD_SERVERS = { "https://bluechat.zer0dev.es", "https://betachat.zer0dev.es" };
     private static final int FILE_REQUEST = 1;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -87,8 +87,12 @@ public class MainActivity extends Activity {
         applySystemInsets(root);
         setContentView(root);
 
-        // Sin dirección guardada se usa la de BlueChat directamente, sin pantalla de configuración
+        // Sin dirección guardada se usa la de B2Chat directamente, sin pantalla de configuración
         serverUrl = prefs().getString(KEY_SERVER, DEFAULT_SERVER);
+        if (isOldServer(Uri.parse(serverUrl))) {
+            serverUrl = DEFAULT_SERVER;
+            prefs().edit().putString(KEY_SERVER, serverUrl).apply();
+        }
         showWeb();
         // ¿Se acaba de actualizar (novedades) o falló la última actualización?
         Updater.onAppStart(this);
@@ -113,7 +117,7 @@ public class MainActivity extends Activity {
         logo.setImageResource(R.drawable.bluechat_tile);
         column.addView(logo, new LinearLayout.LayoutParams(dp(64), dp(64)));
 
-        TextView title = text("BlueChat Connect", 28, R.color.text);
+        TextView title = text("B2Chat Connect", 28, R.color.text);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         column.addView(title, matchWidth(dp(20)));
@@ -130,7 +134,7 @@ public class MainActivity extends Activity {
         column.addView(scan, buttonParams(dp(22)));
         scan.setOnClickListener(v -> new IntentIntegrator(this)
                 .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                .setPrompt("Escanea el QR de Conectar móvil en BlueChat")
+                .setPrompt("Escanea el QR de Conectar móvil en B2Chat")
                 .setBeepEnabled(false)
                 .initiateScan());
 
@@ -243,7 +247,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Devuelve null si la dirección es un servidor de BlueChat, o el motivo por el que no. */
+    /** Devuelve null si la dirección es un servidor de B2Chat, o el motivo por el que no. */
     private static String checkServer(String url) {
         HttpURLConnection connection = null;
         try {
@@ -254,14 +258,14 @@ public class MainActivity extends Activity {
             int code = connection.getResponseCode();
             if (code != 200) return "El servidor ha respondido con el código " + code + ".";
             String body = readUpTo(connection.getInputStream(), 64 * 1024);
-            if (!body.contains("\"start_url\"")) return "Esa dirección responde, pero no es un servidor de BlueChat.";
+            if (!body.contains("\"start_url\"")) return "Esa dirección responde, pero no es un servidor de B2Chat.";
             return null;
         } catch (UnknownHostException e) {
             return "No se encuentra el servidor. Revisa la dirección y, si usas Tailscale, que esté activo en el móvil.";
         } catch (SSLException e) {
             return "El certificado HTTPS del servidor no es válido.";
         } catch (ConnectException e) {
-            return "No hay ningún servidor de BlueChat en esa dirección. Comprueba que está arrancado, el puerto y que el móvil está en la misma red (o con Tailscale activo).";
+            return "No hay ningún servidor de B2Chat en esa dirección. Comprueba que está arrancado, el puerto y que el móvil está en la misma red (o con Tailscale activo).";
         } catch (SocketTimeoutException e) {
             return "El servidor no responde. Comprueba que el móvil llega a él (misma Wi-Fi o Tailscale activo).";
         } catch (IOException | IllegalArgumentException e) {
@@ -317,7 +321,7 @@ public class MainActivity extends Activity {
         column.setBackgroundColor(getColor(R.color.bg));
         column.setClickable(true);
 
-        TextView title = text("No se puede abrir BlueChat", 22, R.color.text);
+        TextView title = text("No se puede abrir B2Chat", 22, R.color.text);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         column.addView(title, matchWidth(0));
@@ -350,12 +354,12 @@ public class MainActivity extends Activity {
         root.addView(errorView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
-    private static String knownServer(Uri uri) {
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getPort() != -1) return null;
-        for (String known : KNOWN_SERVERS) {
-            if (uri.getHost().equalsIgnoreCase(Uri.parse(known).getHost())) return known;
+    private static boolean isOldServer(Uri uri) {
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getPort() != -1) return false;
+        for (String old : OLD_SERVERS) {
+            if (uri.getHost().equalsIgnoreCase(Uri.parse(old).getHost())) return true;
         }
-        return null;
+        return false;
     }
 
     private boolean isServerUrl(Uri uri) {
@@ -369,14 +373,6 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
-            if (request.isForMainFrame() && !isServerUrl(uri)) {
-                String other = knownServer(uri);
-                if (other != null) {
-                    serverUrl = other;
-                    prefs().edit().putString(KEY_SERVER, other).apply();
-                    return false;
-                }
-            }
             boolean sameServer = isServerUrl(uri);
             boolean opensGoogle = sameServer && "https".equalsIgnoreCase(uri.getScheme())
                     && "/api/connect/google".equals(uri.getPath());

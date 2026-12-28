@@ -1,5 +1,5 @@
 #!/bin/sh
-# Servidor espejo (BetaChat): recibe por stdin un tar con auth.json y users.json del principal.
+# Servidor espejo (segundo VPS): recibe por stdin un tar con auth.json y users.json del principal.
 # Se usa como command= forzado en authorized_keys: esa clave no puede hacer nada más.
 set -eu
 DATA="${BLUECHAT_DATA_DIR:-$HOME/Utils/BlueChat/data}"
