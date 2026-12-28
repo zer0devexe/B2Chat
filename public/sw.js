@@ -1,6 +1,6 @@
 // Service worker de B2Chat: hace la web instalable como app, la abre aunque no haya red
 // (con aviso de «sin conexión») y muestra las notificaciones push del servidor.
-const CACHE = 'bluechat-v69';
+const CACHE = 'bluechat-v70';
 const SHELL = [
   '/',
   '/css/style.css',
@@ -69,7 +69,7 @@ self.addEventListener('push', (event) => {
       renotify: !!data.tag,
       icon: '/icon-192.png?v=6',
       badge: '/icon-192.png?v=6',
-      data: { sessionId: data.sessionId || null }
+      data: { sessionId: data.sessionId || null, vps: data.vps || null }
     })
   );
 });
@@ -77,15 +77,17 @@ self.addEventListener('push', (event) => {
 // Al tocar la notificación: abrir la app (o traerla al frente) en esa conversación
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const sessionId = event.notification.data?.sessionId;
+  const { sessionId, vps } = event.notification.data || {};
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find(c => new URL(c.url).origin === self.location.origin);
     if (client) {
       await client.focus();
-      if (sessionId) client.postMessage({ type: 'open_session', sessionId });
+      if (sessionId) client.postMessage({ type: 'open_session', sessionId, vps });
       return;
     }
-    await self.clients.openWindow(sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/');
+    // Con dos VPS, /vps/<n> elige primero aquel donde está la conversación
+    const base = vps ? `/vps/${vps}` : '/';
+    await self.clients.openWindow(sessionId ? `${base}?session=${encodeURIComponent(sessionId)}` : base);
   })());
 });

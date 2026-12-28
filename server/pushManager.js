@@ -40,13 +40,19 @@ export function getPushPublicKey() {
   return store.vapid.publicKey;
 }
 
-export function addSubscription(owner, subscription) {
+/** @param {string} [vps] VPS elegido en la web pública; vuelve en cada aviso para abrirlo en el correcto */
+export function addSubscription(owner, subscription, vps) {
   if (!subscription || typeof subscription.endpoint !== 'string' || !subscription.keys) {
     throw new Error('Suscripción no válida');
   }
   // Un mismo dispositivo puede cambiar de usuario: la suscripción pertenece al último que la registra
   store.subscriptions = store.subscriptions.filter(s => s.subscription.endpoint !== subscription.endpoint);
-  store.subscriptions.push({ owner, subscription: { endpoint: subscription.endpoint, keys: subscription.keys }, createdAt: Date.now() });
+  store.subscriptions.push({
+    owner,
+    subscription: { endpoint: subscription.endpoint, keys: subscription.keys },
+    ...(/^[12]$/.test(vps) ? { vps } : {}),
+    createdAt: Date.now()
+  });
   save();
 }
 
@@ -70,11 +76,10 @@ export function forgetUserPush(owner) {
 export async function notifyUser(owner, payload) {
   const targets = store.subscriptions.filter(s => s.owner === owner);
   if (!targets.length) return;
-  const body = JSON.stringify(payload);
   let changed = false;
   await Promise.all(targets.map(async (s) => {
     try {
-      await webpush.sendNotification(s.subscription, body, { TTL: 3600, urgency: 'high' });
+      await webpush.sendNotification(s.subscription, JSON.stringify({ ...payload, vps: s.vps }), { TTL: 3600, urgency: 'high' });
     } catch (err) {
       // 404/410: el navegador anuló la suscripción (app desinstalada o permiso retirado)
       if (err.statusCode === 404 || err.statusCode === 410) {

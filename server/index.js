@@ -919,7 +919,7 @@ app.get('/api/push/key', requireAuth, (req, res) => {
 
 app.post('/api/push/subscribe', requireAuth, (req, res) => {
   try {
-    addSubscription(req.user.username, req.body?.subscription);
+    addSubscription(req.user.username, req.body?.subscription, req.body?.vps);
     res.json({ success: true });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });

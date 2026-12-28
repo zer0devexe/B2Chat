@@ -355,7 +355,8 @@ public class MainActivity extends Activity {
     }
 
     private static boolean isOldServer(Uri uri) {
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getPort() != -1) return false;
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return false;
+        if (uri.getPort() != -1 && uri.getPort() != 443) return false;
         for (String old : OLD_SERVERS) {
             if (uri.getHost().equalsIgnoreCase(Uri.parse(old).getHost())) return true;
         }

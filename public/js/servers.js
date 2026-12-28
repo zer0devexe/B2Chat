@@ -18,6 +18,9 @@ export function vpsFromCookie(cookie) {
 /** Clave de localStorage de la sesión: una por VPS, para que cambiar no cierre la del otro */
 export const tokenKeyFor = (id) => (id === SERVERS[0].id ? 'bluechat_token' : `bluechat_token_vps${id}`);
 
+/** Dirección que cambia a ese VPS y, si se indica, abre allí una conversación */
+export const vpsPath = (id, sessionId) => `/vps/${id}${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ''}`;
+
 const onPublicSite = () => location.origin === PUBLIC_URL;
 const readVps = () => (onPublicSite() ? vpsFromCookie(document.cookie) : SERVERS[0].id);
 
@@ -28,6 +31,19 @@ export const TOKEN_KEY = tokenKeyFor(loadedVps);
 /** ¿Otra pestaña ha cambiado de VPS desde que se abrió esta? */
 export const serverChanged = () => readVps() !== loadedVps;
 
+/** Hacer una petición al VPS de esta pestaña aunque otra haya elegido uno distinto */
+export async function onLoadedServer(request) {
+  const chosen = readVps();
+  if (chosen === loadedVps) return request();
+  const choose = (id) => { document.cookie = `${COOKIE}=${id}; Path=/; Max-Age=31536000; Secure; SameSite=Lax`; };
+  choose(loadedVps);
+  try {
+    return await request();
+  } finally {
+    choose(chosen);
+  }
+}
+
 export const currentServer = () => (onPublicSite() ? SERVERS.find(s => s.id === loadedVps) : null);
 
 const esc = (v) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,7 +53,7 @@ export function renderServerSwitch(container) {
   if (!container) return;
   const current = currentServer();
   container.innerHTML = SERVERS.map(s => `
-    <a class="server-row${current?.id === s.id ? ' current' : ''}" href="${PUBLIC_URL}/vps/${esc(s.id)}" data-server="${esc(s.id)}">
+    <a class="server-row${current?.id === s.id ? ' current' : ''}" href="${PUBLIC_URL}${esc(vpsPath(s.id))}" data-server="${esc(s.id)}">
       <img class="server-dot server-dot-vps${esc(s.id)}" src="/logo-mark.png?v=2" alt="" aria-hidden="true">
       <span class="server-text"><span class="server-name">${esc(s.name)}</span><span class="server-desc">${esc(s.desc)}</span></span>
       ${current?.id === s.id ? '<span class="server-here">Aquí</span>' : '<svg class="server-go"><use href="#i-chevron-right"/></svg>'}
