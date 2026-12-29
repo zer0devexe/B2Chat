@@ -1549,6 +1549,7 @@ function startTurn(user, params) {
   try {
     executeWithProvider(provider, {
       prompt: taskPrompt,
+      question: prompt,
       workspace: targetWs,
       sessionId: resumeId,
       owner,
