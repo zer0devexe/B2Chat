@@ -50,7 +50,7 @@ export function addSubscription(owner, subscription, vps) {
   store.subscriptions.push({
     owner,
     subscription: { endpoint: subscription.endpoint, keys: subscription.keys },
-    ...(/^[12]$/.test(vps) ? { vps } : {}),
+    ...(/^[123]$/.test(vps) ? { vps } : {}),
     createdAt: Date.now()
   });
   save();

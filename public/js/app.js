@@ -1,5 +1,5 @@
 import { renderMarkdown, escapeHtml } from './markdown.js?v=pdf-download-2';
-import { currentServer, onLoadedServer, renderServerSwitch, serverChanged, TOKEN_KEY, vpsPath } from './servers.js?v=4';
+import { currentServer, onLoadedServer, renderServerSwitch, serverChanged, TOKEN_KEY, vpsPath } from './servers.js?v=5';
 import { PROJECT_ICONS, PROJECT_COLORS, projectIconSvg } from './projectIcons.js?v=2';
 import { createGeminiAuthUI } from './geminiAuth.js?v=1';
 

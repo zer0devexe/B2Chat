@@ -1,6 +1,6 @@
 // Service worker de B2Chat: hace la web instalable como app, la abre aunque no haya red
 // (con aviso de «sin conexión») y muestra las notificaciones push del servidor.
-const CACHE = 'bluechat-v72';
+const CACHE = 'bluechat-v73';
 const SHELL = [
   '/',
   '/css/style.css',
@@ -89,7 +89,7 @@ self.addEventListener('notificationclick', (event) => {
       if (sessionId) client.postMessage({ type: 'open_session', sessionId, vps });
       return;
     }
-    // Con dos VPS, /vps/<n> elige primero aquel donde está la conversación
+    // Con varios VPS, /vps/<n> elige primero aquel donde está la conversación
     const base = vps ? `/vps/${vps}` : '/';
     await self.clients.openWindow(sessionId ? `${base}?session=${encodeURIComponent(sessionId)}` : base);
   })());

@@ -1,12 +1,13 @@
-// Un solo dominio y dos VPS: el mismo B2Chat corre en ambos y se elige en cuál trabajar con un toque.
+// Un solo dominio y varios VPS: el mismo B2Chat corre en todos y se elige en cuál trabajar con un toque.
 // nginx (deploy/nginx-b2chat.conf) guarda la elección en una cookie al abrir /vps/<n> y envía todo a ese
 // VPS. Cada uno tiene sus chats y su sesión; las cuentas son las mismas.
 export const PUBLIC_URL = 'https://b2chat.zer0dev.es';
 const COOKIE = 'bluechat_vps';
 
 export const SERVERS = [
-  { id: '1', name: 'VPS principal', desc: 'zer0devps' },
-  { id: '2', name: 'VPS 2', desc: 'zer0cloud' }
+  { id: '1', name: 'Blue', desc: 'zer0devps' },
+  { id: '2', name: 'Beta', desc: 'zer0cloud' },
+  { id: '3', name: 'Delta', desc: 'zer0cloud3' }
 ];
 
 /** VPS elegido según la cookie; sin ella (o con un valor desconocido), el principal */
