@@ -1,3 +1,4 @@
+import { b2Owner, serveB2Access } from './b2Access.js';
 import crypto from 'crypto';
 import { sandboxDirFor } from './sandbox.js';
 import fs from 'fs';
@@ -122,6 +123,16 @@ export function isUsingDefaultPassword() {
 // y, opcionalmente, un límite de gasto mensual con la cuenta del anfitrión.
 // --------------------------------------------------------------------------
 let users = readJson(usersPath, {});
+const b2Only = process.env.B2_SHARED_ACCOUNTS === '1';
+const activeOwner = name => !b2Only || name === credentials.username || name === 'betita';
+
+if (b2Only && process.env.B2_VERIFY_DIR) {
+  serveB2Access(process.env.B2_VERIFY_DIR, (alias, password) => {
+    const owner = b2Owner(alias, credentials.username);
+    const valid = verifyPassword(password, owner && passwordRecordFor(owner) || credentials.password);
+    return Boolean(owner && passwordRecordFor(owner) && valid && publicUser(owner)?.mustChangePassword === false);
+  });
+}
 
 function saveUsers() {
   writeJson(usersPath, users);
@@ -203,10 +214,11 @@ function validateNewPassword(password) {
 }
 
 export function listUsers() {
-  return [credentials.username, ...Object.keys(users).sort((a, b) => a.localeCompare(b))].map(publicUser);
+  return [credentials.username, ...Object.keys(users).sort((a, b) => a.localeCompare(b))].filter(activeOwner).map(publicUser);
 }
 
 export function createUser({ username, password, roots, allowedModes, monthlyLimitUSD }) {
+  if (b2Only) throw new Error('Las cuentas se gestionan en B2.');
   const name = String(username || '').trim();
   if (!USERNAME_RE.test(name)) {
     throw new Error('El usuario debe tener 3-32 caracteres: letras, números, punto, guion o guion bajo');
@@ -301,7 +313,7 @@ function getSessionFor(token) {
   if (!s) return null;
   const now = Date.now();
   // Sesión caducada o de un usuario que ya no existe
-  if (now - s.lastUsed > SESSION_TTL_MS || !publicUser(s.username)) {
+  if (now - s.lastUsed > SESSION_TTL_MS || !activeOwner(s.username) || !publicUser(s.username)) {
     delete sessions[key];
     writeJson(sessionsPath, sessions);
     return null;
@@ -380,8 +392,8 @@ export function login(username, password, req) {
     return { success: false, locked: true, message: `Demasiados intentos fallidos. Vuelve a probar en ${minutes} min.` };
   }
 
-  const name = String(username ?? '');
-  const knownName = [credentials.username, ...Object.keys(users)].find(u => safeEqual(name, u)) || null;
+  const name = b2Only ? b2Owner(username, credentials.username) : String(username ?? '');
+  const knownName = [credentials.username, ...Object.keys(users)].find(u => name && safeEqual(name, u)) || null;
   // Con un usuario inexistente también se calcula un hash, para no delatar qué usuarios existen
   const stored = knownName ? passwordRecordFor(knownName) : credentials.password;
   const passOk = verifyPassword(password ?? '', stored);
@@ -403,6 +415,7 @@ export function login(username, password, req) {
 }
 
 export function loginWithGoogle({ sub, email }, req) {
+  if (b2Only) return { success: false, message: 'Entra con tu usuario de B2.' };
   let username = Object.keys(users).find(name => users[name].googleSub === sub);
   if (!username) {
     do {
