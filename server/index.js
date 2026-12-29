@@ -523,7 +523,7 @@ app.patch('/api/profile', requireAuth, async (req, res) => {
 app.use(['/api/auth/change-password', '/api/users'], (req, res, next) => {
   const main = authMirrorOf();
   if (!main || req.method === 'GET') return next();
-  const error = 'Los usuarios y contraseñas se gestionan en el VPS principal.';
+  const error = 'Los usuarios y contraseñas se gestionan en Blue.';
   res.status(409).json({ success: false, message: `${error} Elígelo en «Ejecutar en», cámbialo allí y aquí se actualiza en un minuto.`, error });
 });
 
